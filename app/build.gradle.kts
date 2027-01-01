@@ -11,8 +11,8 @@ android {
         applicationId = "dev.hakim.glassvolume"
         minSdk = 33
         targetSdk = 35
-        versionCode = 130
-        versionName = "1.2.9"
+        versionCode = 131
+        versionName = "1.3.0"
     }
 
     signingConfigs {
@@ -67,8 +67,5 @@ android {
 dependencies {
     compileOnly("de.robv.android.xposed:api:82")
 
-    implementation("androidx.core:core-ktx:1.15.0")
-    implementation("androidx.appcompat:appcompat:1.7.0")
-    implementation("com.google.android.material:material:1.12.0")
     implementation("androidx.dynamicanimation:dynamicanimation:1.0.0")
 }

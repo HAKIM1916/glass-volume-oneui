@@ -490,9 +490,19 @@ class VolumeHookEntry : IXposedHookLoadPackage {
             addAction(ACTION_VOLUME_CHANGED)
             addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
             addAction(NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED)
+            addAction(Intent.ACTION_SCREEN_OFF)
         }
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
+                if (intent.action == Intent.ACTION_SCREEN_OFF) {
+                    val looper = Looper.getMainLooper() ?: return
+                    if (Looper.myLooper() == looper) {
+                        removePanel()
+                    } else {
+                        Handler(looper).post { removePanel() }
+                    }
+                    return
+                }
                 if (CrashGuard.isTripped()) return
                 val config = readLiveConfig()
                 if (!config.enabled) return
@@ -840,11 +850,15 @@ class VolumeHookEntry : IXposedHookLoadPackage {
         val wm = windowManager ?: return
         lastLayoutKey = null
         view.cancelPanelAnimations()
+        view.clearInteractionState()
         // Hide before removeView so SurfaceFlinger never composites a 1-frame full-opacity flash.
         view.alpha = 0f
         view.visibility = View.INVISIBLE
         if (view.parent != null || view.windowToken != null) {
-            runCatching { wm.removeView(view) }
+            val removed = runCatching { wm.removeView(view); true }.getOrDefault(false)
+            if (!removed && (view.parent != null || view.windowToken != null)) {
+                runCatching { wm.removeViewImmediate(view) }
+            }
         }
     }
 }

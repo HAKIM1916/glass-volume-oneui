@@ -1,28 +1,28 @@
 package dev.hakim.glassvolume
 
+import android.app.Activity
+import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.SeekBar
+import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
-import androidx.appcompat.app.AlertDialog
-import androidx.appcompat.app.AppCompatActivity
-import androidx.core.content.ContextCompat
-import com.google.android.material.button.MaterialButton
-import com.google.android.material.button.MaterialButtonToggleGroup
-import com.google.android.material.materialswitch.MaterialSwitch
-import com.google.android.material.slider.Slider
 import dev.hakim.glassvolume.config.AnimationPreset
 import dev.hakim.glassvolume.config.PanelSide
 import dev.hakim.glassvolume.config.VolumeConfig
@@ -30,7 +30,7 @@ import dev.hakim.glassvolume.ui.GlassVolumePanelView
 import dev.hakim.glassvolume.xposed.BlurHelper
 import dev.hakim.glassvolume.xposed.CrashGuard
 
-class MainActivity : AppCompatActivity() {
+class MainActivity : Activity() {
 
     private lateinit var prefs: android.content.SharedPreferences
     private lateinit var config: VolumeConfig
@@ -187,22 +187,14 @@ class MainActivity : AppCompatActivity() {
                 orientation = LinearLayout.HORIZONTAL
                 setPadding(0, dp(12), 0, 0)
             }
-            btnRow.addView(MaterialButton(this@MainActivity).apply {
-                text = getString(R.string.btn_trigger_preview)
-                setOnClickListener {
-                    previewPanel.visibility = View.VISIBLE
-                    previewPanel.animateIn()
-                }
+            btnRow.addView(styledButton(getString(R.string.btn_trigger_preview), filled = true) {
+                previewPanel.visibility = View.VISIBLE
+                previewPanel.animateIn()
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                 marginEnd = dp(6)
             })
-            btnRow.addView(MaterialButton(
-                this@MainActivity,
-                null,
-                com.google.android.material.R.attr.materialButtonOutlinedStyle
-            ).apply {
-                text = getString(R.string.btn_expand_preview)
-                setOnClickListener { previewPanel.toggleExpanded() }
+            btnRow.addView(styledButton(getString(R.string.btn_expand_preview), filled = false) {
+                previewPanel.toggleExpanded()
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                 marginStart = dp(6)
             })
@@ -214,55 +206,41 @@ class MainActivity : AppCompatActivity() {
         return makeCard().apply {
             addView(sectionHeader(getString(R.string.section_animation)))
 
-            val presetGroup = MaterialButtonToggleGroup(this@MainActivity).apply {
-                isSingleSelection = true
-                isSelectionRequired = true
-            }
-            val btnFluid = toggleBtn(getString(R.string.preset_fluid))
-            val btnSnappy = toggleBtn(getString(R.string.preset_snappy))
-            val btnBouncy = toggleBtn(getString(R.string.preset_bouncy))
-            presetGroup.addView(btnFluid, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            presetGroup.addView(btnSnappy, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            presetGroup.addView(btnBouncy, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            lateinit var stiffnessSeek: SeekBar
+            lateinit var dampingSeek: SeekBar
 
-            val initialId = when (config.preset) {
-                AnimationPreset.FLUID -> btnFluid.id
-                AnimationPreset.SNAPPY -> btnSnappy.id
-                AnimationPreset.BOUNCY -> btnBouncy.id
+            val presetGroup = buildToggleGroup(
+                items = listOf(
+                    AnimationPreset.FLUID to getString(R.string.preset_fluid),
+                    AnimationPreset.SNAPPY to getString(R.string.preset_snappy),
+                    AnimationPreset.BOUNCY to getString(R.string.preset_bouncy)
+                ),
+                selected = config.preset
+            ) { p ->
+                stiffnessSeek.progress = floatToProgress(p.stiffness, 180f, 1200f)
+                dampingSeek.progress = floatToProgress(p.dampingRatio, 0.35f, 1.0f)
+                updateConfig {
+                    it.copy(preset = p, stiffness = p.stiffness, dampingRatio = p.dampingRatio)
+                }
+                previewPanel.animateIn()
             }
-            presetGroup.check(initialId)
             addView(presetGroup, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = dp(10)
             })
 
-            val stiffnessSlider = addSliderRow(
+            stiffnessSeek = addSliderRow(
                 this,
                 getString(R.string.label_stiffness),
                 180f, 1200f, config.stiffness
             ) { v ->
                 updateConfig { it.copy(stiffness = v) }
             }
-            val dampingSlider = addSliderRow(
+            dampingSeek = addSliderRow(
                 this,
                 getString(R.string.label_damping),
                 0.35f, 1.0f, config.dampingRatio
             ) { v ->
                 updateConfig { it.copy(dampingRatio = v) }
-            }
-
-            presetGroup.addOnButtonCheckedListener { _, checkedId, isChecked ->
-                if (!isChecked) return@addOnButtonCheckedListener
-                val p = when (checkedId) {
-                    btnSnappy.id -> AnimationPreset.SNAPPY
-                    btnBouncy.id -> AnimationPreset.BOUNCY
-                    else -> AnimationPreset.FLUID
-                }
-                stiffnessSlider.value = p.stiffness
-                dampingSlider.value = p.dampingRatio
-                updateConfig {
-                    it.copy(preset = p, stiffness = p.stiffness, dampingRatio = p.dampingRatio)
-                }
-                previewPanel.animateIn()
             }
 
             addSwitchRow(this, getString(R.string.label_elastic), config.elasticStretch) { on ->
@@ -294,18 +272,14 @@ class MainActivity : AppCompatActivity() {
                 setTextColor(color(R.color.text_primary))
                 setPadding(0, dp(6), 0, dp(6))
             })
-            val sideGroup = MaterialButtonToggleGroup(this@MainActivity).apply {
-                isSingleSelection = true
-                isSelectionRequired = true
-            }
-            val btnRight = toggleBtn(getString(R.string.side_right))
-            val btnLeft = toggleBtn(getString(R.string.side_left))
-            sideGroup.addView(btnRight, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            sideGroup.addView(btnLeft, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            sideGroup.check(if (config.side == PanelSide.RIGHT) btnRight.id else btnLeft.id)
-            sideGroup.addOnButtonCheckedListener { _, id, checked ->
-                if (!checked) return@addOnButtonCheckedListener
-                updateConfig { it.copy(side = if (id == btnRight.id) PanelSide.RIGHT else PanelSide.LEFT) }
+            val sideGroup = buildToggleGroup(
+                items = listOf(
+                    PanelSide.RIGHT to getString(R.string.side_right),
+                    PanelSide.LEFT to getString(R.string.side_left)
+                ),
+                selected = config.side
+            ) { side ->
+                updateConfig { it.copy(side = side) }
                 previewPanel.animateIn()
             }
             addView(sideGroup)
@@ -343,34 +317,21 @@ class MainActivity : AppCompatActivity() {
         return makeCard().apply {
             addView(sectionHeader(getString(R.string.section_system)))
 
-            addView(MaterialButton(this@MainActivity).apply {
-                text = getString(R.string.btn_restart_sysui)
-                setOnClickListener { restartSystemUi() }
+            addView(styledButton(getString(R.string.btn_restart_sysui), filled = true) {
+                restartSystemUi()
             }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
             val row = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 setPadding(0, dp(8), 0, 0)
             }
-            row.addView(MaterialButton(
-                this@MainActivity,
-                null,
-                com.google.android.material.R.attr.materialButtonOutlinedStyle
-            ).apply {
-                text = getString(R.string.btn_reset_crash_guard)
-                setOnClickListener {
-                    resetCrashGuard()
-                }
+            row.addView(styledButton(getString(R.string.btn_reset_crash_guard), filled = false) {
+                resetCrashGuard()
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                 marginEnd = dp(6)
             })
-            row.addView(MaterialButton(
-                this@MainActivity,
-                null,
-                com.google.android.material.R.attr.materialButtonOutlinedStyle
-            ).apply {
-                text = getString(R.string.btn_export_report)
-                setOnClickListener { showDiagnosticsReport() }
+            row.addView(styledButton(getString(R.string.btn_export_report), filled = false) {
+                showDiagnosticsReport()
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                 marginStart = dp(6)
             })
@@ -427,7 +388,7 @@ class MainActivity : AppCompatActivity() {
             appendLine("Animation preset: ${config.preset} (k=${config.stiffness}, d=${config.dampingRatio})")
             appendLine("Glass: blur=${config.blurRadiusPx}px, opacity=${config.opacityPercent}%, side=${config.side}")
         }
-        AlertDialog.Builder(this)
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle(getString(R.string.report_title))
             .setMessage(report)
             .setPositiveButton(getString(R.string.btn_copy)) { _, _ ->
@@ -483,19 +444,30 @@ class MainActivity : AppCompatActivity() {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(4), 0, dp(4))
+            setPadding(0, dp(6), 0, dp(6))
         }
         row.addView(TextView(this).apply {
             text = label
             textSize = 14f
             setTextColor(color(R.color.text_primary))
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        row.addView(MaterialSwitch(this).apply {
+        row.addView(Switch(this).apply {
             isChecked = initial
+            thumbTintList = ColorStateList(
+                arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                intArrayOf(color(R.color.accent_violet), Color.rgb(200, 200, 210))
+            )
+            trackTintList = ColorStateList(
+                arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                intArrayOf(Color.argb(120, 167, 139, 250), Color.argb(80, 120, 120, 135))
+            )
             setOnCheckedChangeListener { _, checked -> onToggle(checked) }
         })
         parent.addView(row)
     }
+
+    private fun floatToProgress(value: Float, from: Float, to: Float): Int =
+        (((value.coerceIn(from, to) - from) / (to - from)) * 1000f).toInt()
 
     private fun addSliderRow(
         parent: LinearLayout,
@@ -504,42 +476,114 @@ class MainActivity : AppCompatActivity() {
         to: Float,
         initial: Float,
         onChange: (Float) -> Unit
-    ): Slider {
+    ): SeekBar {
         parent.addView(TextView(this).apply {
             text = label
             textSize = 13f
             setTextColor(color(R.color.text_secondary))
-            setPadding(0, dp(4), 0, 0)
+            setPadding(0, dp(6), 0, dp(2))
         })
-        val slider = Slider(this).apply {
-            valueFrom = from
-            valueTo = to
-            value = initial.coerceIn(from, to)
-            addOnChangeListener { _, value, fromUser ->
-                if (fromUser) onChange(value)
-            }
+        val accent = ColorStateList.valueOf(color(R.color.accent_violet))
+        val seek = SeekBar(this).apply {
+            max = 1000
+            progress = floatToProgress(initial, from, to)
+            progressTintList = accent
+            thumbTintList = accent
+            progressBackgroundTintList = ColorStateList.valueOf(color(R.color.stroke_subtle))
+            setPadding(dp(4), dp(8), dp(4), dp(8))
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                    if (fromUser) {
+                        onChange(from + (progress / 1000f) * (to - from))
+                    }
+                }
+                override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+                override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+            })
         }
-        parent.addView(slider)
-        return slider
+        parent.addView(seek, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        return seek
     }
 
-    private fun toggleBtn(label: String): MaterialButton {
-        return MaterialButton(
-            this,
-            null,
-            com.google.android.material.R.attr.materialButtonOutlinedStyle
-        ).apply {
-            id = View.generateViewId()
+    private fun styledButton(label: String, filled: Boolean, onClick: () -> Unit): Button {
+        return Button(this).apply {
             text = label
             isAllCaps = false
-            textSize = 12.5f
+            textSize = 13f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            setTextColor(if (filled) Color.rgb(18, 12, 36) else color(R.color.text_primary))
+            minHeight = dp(42)
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            background = createPillRipple(
+                fillColor = if (filled) color(R.color.accent_violet) else Color.TRANSPARENT,
+                strokeColor = if (filled) Color.TRANSPARENT else color(R.color.stroke_subtle)
+            )
+            setOnClickListener { onClick() }
         }
+    }
+
+    private fun <T> buildToggleGroup(
+        items: List<Pair<T, String>>,
+        selected: T,
+        onSelect: (T) -> Unit
+    ): LinearLayout {
+        val group = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val buttons = mutableListOf<Pair<T, Button>>()
+        fun refresh(active: T) {
+            buttons.forEach { (value, btn) ->
+                val isSel = value == active
+                btn.setTextColor(if (isSel) Color.rgb(18, 12, 36) else color(R.color.text_primary))
+                btn.background = createPillRipple(
+                    fillColor = if (isSel) color(R.color.accent_violet) else Color.TRANSPARENT,
+                    strokeColor = if (isSel) color(R.color.accent_violet) else color(R.color.stroke_subtle)
+                )
+            }
+        }
+        items.forEachIndexed { idx, (value, label) ->
+            val btn = Button(this).apply {
+                text = label
+                isAllCaps = false
+                textSize = 12.5f
+                minHeight = dp(38)
+                setPadding(dp(8), dp(6), dp(8), dp(6))
+                setOnClickListener {
+                    refresh(value)
+                    onSelect(value)
+                }
+            }
+            buttons.add(value to btn)
+            group.addView(btn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                if (idx > 0) marginStart = dp(6)
+            })
+        }
+        refresh(selected)
+        return group
+    }
+
+    private fun createPillRipple(fillColor: Int, strokeColor: Int): RippleDrawable {
+        val content = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(22).toFloat()
+            setColor(fillColor)
+            if (strokeColor != Color.TRANSPARENT) {
+                setStroke(dp(1), strokeColor)
+            }
+        }
+        val mask = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(22).toFloat()
+            setColor(Color.WHITE)
+        }
+        return RippleDrawable(ColorStateList.valueOf(Color.argb(60, 255, 255, 255)), content, mask)
     }
 
     private fun spacer(dpHeight: Int): View =
         View(this).apply { layoutParams = LinearLayout.LayoutParams(1, dp(dpHeight)) }
 
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
-    private fun color(resId: Int): Int = ContextCompat.getColor(this, resId)
+    private fun color(resId: Int): Int = getColor(resId)
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 }

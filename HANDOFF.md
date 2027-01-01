@@ -3,9 +3,18 @@
 ## Current State
 - Standalone Android + LSPosed module (`dev.hakim.glassvolume`) written from scratch in Kotlin.
 - Targets Samsung Galaxy S23 (`SM-S911B`), One UI 9 (Android 17), temporary root + LSPosed (`com.android.systemui` scope).
-- Current version: **`v1.2.9` (`versionCode = 130`)**, built and published automatically via GitHub Actions (`.github/workflows/build.yml`).
+- Current version: **`v1.3.0` (`versionCode = 131`)**, built and published automatically via GitHub Actions (`.github/workflows/build.yml`).
 
 ## Completed
+- **v1.3.0:**
+  - **Shrunk APK dramatically by removing heavy UI libraries (`app/build.gradle.kts`, `themes.xml`, `MainActivity.kt`):**
+    - Removed `androidx.appcompat:appcompat`, `com.google.android.material:material`, and `androidx.core:core-ktx` (keeping only `dynamicanimation:1.0.0` + `compileOnly` Xposed API).
+    - Replaced `AppCompatActivity` and Material widgets with styled native Android widgets (`Activity`, `AlertDialog`, `Switch`, `SeekBar`, custom rounded-pill `RippleDrawable` buttons and toggle groups) under `@android:style/Theme.DeviceDefault.NoActionBar`.
+  - **Fixed panel occasionally staying stuck on screen (even after screen off/on, seen in `9:15` home/lock screen screenshots):**
+    - **Added `Intent.ACTION_SCREEN_OFF` receiver (`VolumeHookEntry.kt`):** Immediately removes the volume overlay when the screen turns off so it can never remain stuck on the lock screen.
+    - **Added `finishOnce` + `420ms` safety fallback in `animateOut()` (`GlassVolumePanelView.kt`):** Prevents `isAnimatingOut` from staying permanently `true` if `ViewPropertyAnimator.withEndAction()` is ever dropped or canceled mid-transition.
+    - **Made `dismissRunnable` reschedule (`GlassVolumePanelView.kt`):** If `interactingViews` is non-empty when the timeout fires, it reschedules instead of silently dying.
+    - **Hardened `removePanel()` (`VolumeHookEntry.kt`, `GlassVolumePanelView.kt`):** Clears `interactingViews` / `isAnimatingOut` via `clearInteractionState()` and falls back to `wm.removeViewImmediate()` if `wm.removeView()` fails.
 - **v1.2.9:**
   - Fixed expanded panel close distortion uncovered by `Screen_Recording_20270101_204935_One UI Home_1.mp4`:
     - **Eliminated right-edge slicing during expanded dismiss/open (`GlassVolumePanelView.kt`):** Kept `translationX = 0f` (instead of `direction * dp(32)` / `dp(26)`) so the edge-pivoted card scales and fades cleanly inside `WindowManager` overlay bounds without getting clipped at the screen edge.

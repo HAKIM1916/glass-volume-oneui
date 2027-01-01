@@ -69,9 +69,17 @@ class GlassVolumePanelView @JvmOverloads constructor(
     fun isUserInteracting(): Boolean = interactingViews.isNotEmpty()
 
     private val handler = Handler(Looper.getMainLooper())
-    private val dismissRunnable = Runnable {
-        if (!isAnimatingOut && interactingViews.isEmpty()) {
-            animateOut { onRequestDismiss?.invoke() }
+    private var dismissFallbackRunnable: Runnable? = null
+    private val dismissRunnable: Runnable = object : Runnable {
+        override fun run() {
+            if (isAnimatingOut) return
+            if (interactingViews.isEmpty()) {
+                animateOut { onRequestDismiss?.invoke() }
+            } else {
+                // Reschedule instead of dying silently so the panel can never stay stuck forever
+                handler.removeCallbacks(this)
+                handler.postDelayed(this, 2000L)
+            }
         }
     }
 
@@ -565,9 +573,22 @@ class GlassVolumePanelView @JvmOverloads constructor(
         listOf(mediaPill, ringPill, notifPill, alarmPill).forEach { it.animate().cancel() }
     }
 
+    fun clearInteractionState() {
+        interactingViews.clear()
+        isAnimatingOut = false
+        cancelDismissFallback()
+    }
+
+    private fun cancelDismissFallback() {
+        dismissFallbackRunnable?.let { handler.removeCallbacks(it) }
+        dismissFallbackRunnable = null
+    }
+
     fun cancelPanelAnimations() {
         transitionGeneration++
+        isAnimatingOut = false
         cancelDismiss()
+        cancelDismissFallback()
         morphSpring.cancel()
         setMorphLayers(false)
         cancelChildAnimations()
@@ -906,6 +927,7 @@ class GlassVolumePanelView @JvmOverloads constructor(
 
     fun cancelDismissAndShow() {
         cancelDismiss()
+        cancelDismissFallback()
         val items = compactCascadeItems()
         val itemNeedsRestore = items.any { it.alpha < 0.98f || it.translationX != 0f || it.scaleX < 0.98f }
         val cardNeedsRestore = isExpanded && (
@@ -953,6 +975,7 @@ class GlassVolumePanelView @JvmOverloads constructor(
 
     fun animateIn() {
         cancelDismiss()
+        cancelDismissFallback()
         isAnimatingOut = false
         animate().cancel()
         slideSpring.cancel()
@@ -1026,12 +1049,27 @@ class GlassVolumePanelView @JvmOverloads constructor(
     fun animateOut(onDone: (() -> Unit)? = null) {
         if (isAnimatingOut) return
         cancelDismiss()
+        cancelDismissFallback()
         isAnimatingOut = true
         animate().cancel()
         slideSpring.cancel()
         scaleXSpring.cancel()
         scaleYSpring.cancel()
         updateEdgePivot()
+
+        var finished = false
+        val finishOnce = {
+            if (!finished) {
+                finished = true
+                cancelDismissFallback()
+                isAnimatingOut = false
+                onDone?.invoke()
+            }
+        }
+        // Hard safety net: guarantee dismissal completes even if ViewPropertyAnimator drops withEndAction
+        val fallback = Runnable { finishOnce() }
+        dismissFallbackRunnable = fallback
+        handler.postDelayed(fallback, 420L)
 
         val direction = if (config.side == PanelSide.RIGHT) 1f else -1f
 
@@ -1048,10 +1086,7 @@ class GlassVolumePanelView @JvmOverloads constructor(
                     .setDuration(200L)
                     .setInterpolator(dismissInterpolator)
                 if (i == items.lastIndex) {
-                    anim.withEndAction {
-                        isAnimatingOut = false
-                        onDone?.invoke()
-                    }
+                    anim.withEndAction { finishOnce() }
                 }
                 anim.start()
             }
@@ -1065,10 +1100,7 @@ class GlassVolumePanelView @JvmOverloads constructor(
                 .scaleY(0.92f)
                 .setDuration(210L)
                 .setInterpolator(dismissInterpolator)
-                .withEndAction {
-                    isAnimatingOut = false
-                    onDone?.invoke()
-                }
+                .withEndAction { finishOnce() }
                 .start()
         }
     }

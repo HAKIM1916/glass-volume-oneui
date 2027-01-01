@@ -3,9 +3,16 @@
 ## Current State
 - Standalone Android + LSPosed module (`dev.hakim.glassvolume`) written from scratch in Kotlin.
 - Targets Samsung Galaxy S23 (`SM-S911B`), One UI 9 (Android 17), temporary root + LSPosed (`com.android.systemui` scope).
-- Current version: **`v1.2.2` (`versionCode = 123`)**, built and published automatically via GitHub Actions (`.github/workflows/build.yml`).
+- Current version: **`v1.2.3` (`versionCode = 124`)**, built and published automatically via GitHub Actions (`.github/workflows/build.yml`).
 
 ## Completed
+- **v1.2.3:**
+  - Replaced uncoordinated `ValueAnimator` + `ViewPropertyAnimator` expand/collapse with a **single unified `SpringAnimation` (`morphSpring`)** in `GlassVolumePanelView.kt`:
+    - One continuous physics progress (`0f` = compact, `1f` = expanded) drives `compactColumn` (gliding softly inward and dissolving), `GlassOuterCard` (width, height, corner radius, subtle breathing scale carrying spring overshoot), all 4 staggered pills (`smoothstep` wave offsets carried by the exact same spring velocity), `bottomControlsRow`, and `appsRow`.
+    - Mid-animation reversal now preserves exact position AND velocity with zero jump, zero cut, and zero blank box.
+  - Suppressed volume overlay while **Control Center / Quick Settings** is open, even when pressing **hardware volume buttons** (`VolumeHookEntry.kt`):
+    - Added multi-signal `isControlCenterExpanded()` tracking `NotificationPanelViewController.setQsExpanded` (`mQsExpanded`), `QuickSettingsControllerImpl` / `SecQSPanelController` / `QSImpl` / `QSFragmentLegacy`, and any visible `ControlCenter` overlay window in `WindowManagerGlobal`.
+    - When expanded, `showGlassPanelOnMain()` skips displaying our glass panel (dismissing it if visible) while still returning `true` to suppress Samsung's stock overlay so the Control Center volume slider stays unobstructed.
 - **v1.2.2:**
   - Fixed expand/collapse animation cutting, double-outline overlap, and empty hollow shell (`GlassVolumePanelView.kt`):
     - On expand: `compactColumn` cross-fades out swiftly (`75ms`, GPU-layered) while `GlassOuterCard` fades in smoothly (`85ms`) and expanded pills begin entering immediately (`baseDelayMs = 10ms`) inside the clipped card so there is no slicing overlap or empty frame.

@@ -85,6 +85,18 @@ class VolumeHookEntry : IXposedHookLoadPackage {
     @Volatile
     private var appContextRef: Context? = null
 
+    @Volatile
+    private var qsExpandedFlag: Boolean = false
+
+    @Volatile
+    private var npvcRef: java.lang.ref.WeakReference<Any>? = null
+
+    @Volatile
+    private var qsControllerRef: java.lang.ref.WeakReference<Any>? = null
+
+    private val visibleControlCenterViews: MutableSet<View> =
+        Collections.newSetFromMap(WeakHashMap())
+
     // IMPORTANT: Must NOT instantiate Handler(Looper.getMainLooper()) in constructor!
     // Vector/LSPosed instantiates modules during Zygote.forkCommon() when main Looper is null.
 
@@ -240,6 +252,7 @@ class VolumeHookEntry : IXposedHookLoadPackage {
                     val view = param.args.getOrNull(0) as? View ?: return
                     val attrs = param.args.getOrNull(1) as? WindowManager.LayoutParams ?: return
                     val title = attrs.title?.toString()
+                    updateControlCenterWindowState(view, title, attrs, removed = false)
                     if (!isStockVolumeWindow(view, title, attrs.type, view.javaClass.name)) {
                         return
                     }
@@ -271,6 +284,7 @@ class VolumeHookEntry : IXposedHookLoadPackage {
                     val view = param.args.getOrNull(0) as? View ?: return
                     val attrs = param.args.getOrNull(1) as? WindowManager.LayoutParams ?: return
                     val title = attrs.title?.toString()
+                    updateControlCenterWindowState(view, title, attrs, removed = false)
                     if (!isStockVolumeWindow(view, title, attrs.type, view.javaClass.name)) {
                         return
                     }
@@ -286,6 +300,20 @@ class VolumeHookEntry : IXposedHookLoadPackage {
                 }
             })
             attached.add("WindowManagerGlobal.updateViewLayout")
+
+            XposedBridge.hookAllMethods(wmgClass, "removeView", object : XC_MethodHook() {
+                override fun beforeHookedMethod(param: MethodHookParam) {
+                    val view = param.args.getOrNull(0) as? View ?: return
+                    updateControlCenterWindowState(view, null, null, removed = true)
+                }
+            })
+            XposedBridge.hookAllMethods(wmgClass, "removeViewImmediate", object : XC_MethodHook() {
+                override fun beforeHookedMethod(param: MethodHookParam) {
+                    val view = param.args.getOrNull(0) as? View ?: return
+                    updateControlCenterWindowState(view, null, null, removed = true)
+                }
+            })
+            hookControlCenterState(lpparam, attached)
         }.onFailure {
             XposedBridge.log("$TAG: WindowManagerGlobal hooks failed: ${it.message}")
         }
@@ -511,6 +539,110 @@ class VolumeHookEntry : IXposedHookLoadPackage {
         }
     }
 
+    private fun updateControlCenterWindowState(
+        view: View,
+        title: String?,
+        attrs: WindowManager.LayoutParams?,
+        removed: Boolean
+    ) {
+        if (removed) {
+            synchronized(visibleControlCenterViews) {
+                visibleControlCenterViews.remove(view)
+            }
+            return
+        }
+        val effectiveTitle = title ?: (view.layoutParams as? WindowManager.LayoutParams)?.title?.toString()
+        val isCc = (!effectiveTitle.isNullOrEmpty() && effectiveTitle.contains("ControlCenter", ignoreCase = true)) ||
+            view.javaClass.name.contains("ControlCenter", ignoreCase = true)
+        if (!isCc) return
+        val visible = view.visibility == View.VISIBLE &&
+            (attrs == null || (attrs.alpha > 0.05f && attrs.width != 0 && attrs.height != 0))
+        synchronized(visibleControlCenterViews) {
+            if (visible) visibleControlCenterViews.add(view) else visibleControlCenterViews.remove(view)
+        }
+    }
+
+    private fun hookControlCenterState(
+        lpparam: XC_LoadPackage.LoadPackageParam,
+        attached: MutableList<String>
+    ) {
+        // 1. NotificationPanelViewController.setQsExpanded(boolean)
+        val npvcClass = runCatching {
+            XposedHelpers.findClass("com.android.systemui.shade.NotificationPanelViewController", lpparam.classLoader)
+        }.getOrNull()
+        if (npvcClass != null) {
+            runCatching {
+                XposedBridge.hookAllMethods(npvcClass, "setQsExpanded", object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        val expanded = param.args.getOrNull(0) as? Boolean ?: return
+                        npvcRef = java.lang.ref.WeakReference(param.thisObject)
+                        qsExpandedFlag = expanded
+                    }
+                })
+                attached.add("NPVC.setQsExpanded")
+            }
+        }
+
+        // 2. QuickSettingsControllerImpl / QuickSettingsController
+        for (clsName in listOf(
+            "com.android.systemui.shade.QuickSettingsControllerImpl",
+            "com.android.systemui.qs.SecQSPanelController",
+            "com.android.systemui.qs.QSImpl",
+            "com.android.systemui.qs.QSFragmentLegacy"
+        )) {
+            val clazz = runCatching {
+                XposedHelpers.findClass(clsName, lpparam.classLoader)
+            }.getOrNull() ?: continue
+            for (methodName in listOf("setExpanded", "setQsExpanded")) {
+                val hooks = runCatching {
+                    XposedBridge.hookAllMethods(clazz, methodName, object : XC_MethodHook() {
+                        override fun beforeHookedMethod(param: MethodHookParam) {
+                            val expanded = param.args.getOrNull(0) as? Boolean ?: return
+                            if (clsName.contains("QuickSettingsController")) {
+                                qsControllerRef = java.lang.ref.WeakReference(param.thisObject)
+                            }
+                            qsExpandedFlag = expanded
+                        }
+                    })
+                }.getOrNull()
+                if (!hooks.isNullOrEmpty()) {
+                    attached.add("${clazz.simpleName}.$methodName")
+                }
+            }
+        }
+    }
+
+    private fun isControlCenterExpanded(): Boolean {
+        // 1. Check any custom ControlCenter overlay window currently visible
+        synchronized(visibleControlCenterViews) {
+            val it = visibleControlCenterViews.iterator()
+            while (it.hasNext()) {
+                val v = it.next()
+                if (v.windowToken != null && v.visibility == View.VISIBLE && v.alpha > 0.05f) {
+                    return true
+                }
+                if (v.windowToken == null) it.remove()
+            }
+        }
+        // 2. Prefer live field read on NotificationPanelViewController / QuickSettingsController
+        npvcRef?.get()?.let { npvc ->
+            val live = runCatching { XposedHelpers.getBooleanField(npvc, "mQsExpanded") }.getOrNull()
+            if (live != null) {
+                qsExpandedFlag = live
+                return live
+            }
+        }
+        qsControllerRef?.get()?.let { qsc ->
+            val live = runCatching { XposedHelpers.getBooleanField(qsc, "mExpanded") }.getOrNull()
+                ?: runCatching { XposedHelpers.callMethod(qsc, "getExpanded") as? Boolean }.getOrNull()
+            if (live != null) {
+                qsExpandedFlag = live
+                return live
+            }
+        }
+        return qsExpandedFlag
+    }
+
     private fun showGlassPanel(
         context: Context,
         config: VolumeConfig,
@@ -538,6 +670,17 @@ class VolumeHookEntry : IXposedHookLoadPackage {
         activeStream: Int,
         streamLevelOverride: Int?
     ): Boolean {
+        // When Control Center / Quick Settings is expanded, suppress BOTH our glass panel
+        // and Samsung's stock panel so hardware volume keys adjust volume cleanly without overlapping UI.
+        if (isControlCenterExpanded()) {
+            val panel = activePanelView
+            if (panel != null && (panel.parent != null || panel.windowToken != null)) {
+                removePanel()
+            }
+            logSuppressedThrottled("Control Center / QS expanded — skipping volume overlay")
+            return true
+        }
+
         val appCtx = context.applicationContext ?: context
         appContextRef = appCtx
         ensureVolumeReceiver(appCtx)

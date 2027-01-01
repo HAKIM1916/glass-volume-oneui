@@ -125,6 +125,7 @@ class VolumeHookEntry : IXposedHookLoadPackage {
                         }.onFailure { err ->
                             CrashGuard.recordCrash()
                             XposedBridge.log("$TAG: Dialog intercept fault: ${err.message}")
+                            XposedBridge.log(err)
                         }
                     }
                 }
@@ -166,6 +167,7 @@ class VolumeHookEntry : IXposedHookLoadPackage {
                     }.onFailure { err ->
                         CrashGuard.recordCrash()
                         XposedBridge.log("$TAG: addView intercept fault: ${err.message}")
+                        XposedBridge.log(err)
                     }
                 }
             })

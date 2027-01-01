@@ -25,9 +25,9 @@ import android.widget.TextView
 import androidx.dynamicanimation.animation.DynamicAnimation
 import androidx.dynamicanimation.animation.SpringAnimation
 import androidx.dynamicanimation.animation.SpringForce
-import dev.hakim.glassvolume.R
 import dev.hakim.glassvolume.config.PanelSide
 import dev.hakim.glassvolume.config.VolumeConfig
+import java.util.Locale
 
 data class AppVolumeItem(
     val packageName: String,
@@ -130,11 +130,12 @@ class GlassVolumePanelView @JvmOverloads constructor(
         slidersRow.clipChildren = false
         slidersRow.clipToPadding = false
 
+        val isAr = Locale.getDefault().language.equals("ar", ignoreCase = true)
         val columns = listOf(
-            mediaPill to context.getString(R.string.label_media),
-            ringPill to context.getString(R.string.label_ring),
-            notifPill to context.getString(R.string.label_notif),
-            alarmPill to context.getString(R.string.label_alarm)
+            mediaPill to if (isAr) "الوسائط" else "Media",
+            ringPill to if (isAr) "الرنين" else "Ring",
+            notifPill to if (isAr) "التنبيهات" else "Notif.",
+            alarmPill to if (isAr) "المنبه" else "Alarm"
         )
 
         columns.forEach { (pill, labelText) ->
@@ -167,7 +168,7 @@ class GlassVolumePanelView @JvmOverloads constructor(
         cardContainer.addView(slidersRow)
 
         // Optional per-app volume section (revealed when tapping extra pill)
-        appsHeader.text = context.getString(R.string.label_apps)
+        appsHeader.text = if (isAr) "التطبيقات النشطة" else "Active Apps"
         appsHeader.textSize = 10.5f
         appsHeader.letterSpacing = 0.08f
         appsHeader.setTextColor(Color.argb(180, 240, 240, 245))

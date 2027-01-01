@@ -3,9 +3,16 @@
 ## Current State
 - Standalone Android + LSPosed module (`dev.hakim.glassvolume`) written from scratch in Kotlin.
 - Targets Samsung Galaxy S23 (`SM-S911B`), One UI 9 (Android 17), temporary root + LSPosed (`com.android.systemui` scope).
-- Current version: **`v1.3.0` (`versionCode = 131`)**, built and published automatically via GitHub Actions (`.github/workflows/build.yml`).
+- Current version: **`v1.3.1` (`versionCode = 132`)**, built and published automatically via GitHub Actions (`.github/workflows/build.yml`).
 
 ## Completed
+- **v1.3.1:**
+  - Redesigned the settings app UI (`MainActivity.kt`, `colors.xml`) with a cohesive **Liquid Glass / One UI 9** dark aesthetic while keeping the APK ultra-lightweight (~180 KB, zero AppCompat/Material deps):
+    - Subtle top radial aurora glow (`AmbientGlowView`) on obsidian `#07070C`.
+    - Compact hero header with live glowing status pill (`Active` / `Waiting`) and contextual setup banner only when waiting.
+    - Frosted glass gradient cards with subtle specular borders and hairline row dividers.
+    - Live formatted value chips on every slider (`px`, `%`, `s`, float damping) with custom rounded pill tracks and white-ring thumbs.
+    - Pill-style segmented controls for animation preset and panel side, tactile press-scale ripple buttons, and a prominent gradient **Restart SystemUI** CTA.
 - **v1.3.0:**
   - **Shrunk APK dramatically by removing heavy UI libraries (`app/build.gradle.kts`, `themes.xml`, `MainActivity.kt`):**
     - Removed `androidx.appcompat:appcompat`, `com.google.android.material:material`, and `androidx.core:core-ktx` (keeping only `dynamicanimation:1.0.0` + `compileOnly` Xposed API).

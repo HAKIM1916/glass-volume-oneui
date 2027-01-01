@@ -11,6 +11,7 @@ import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
+import android.os.SystemClock
 import android.util.AttributeSet
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -21,13 +22,17 @@ import androidx.dynamicanimation.animation.SpringForce
 import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.random.Random
 
 /**
- * Custom liquid-glass vertical volume slider with genuine spring physics:
- * - Damped SpringAnimation for level changes (button presses or programmatic updates)
- * - Elastic rubber-band squash & stretch when dragged past 0% or 100%
- * - Dynamic icon contrast inversion as the white liquid fill rises behind the glyph
- * - Specular glass edge highlight tracking the user's touch position
+ * Liquid-glass vertical volume capsule matching the reference design & animation:
+ * - Frosted top-lit capsule with bright specular white rim border
+ * - Organic undulating liquid wave meniscus at the top of the pure white fill
+ * - Soft luminous mist glow directly above the wave surface
+ * - Rising micro-sparkle particles emitted while adjusting volume
+ * - Dynamic split-tone icon inversion (dim white + slash when muted, crisp dark inside fill)
+ * - Elastic rubber-band squash & stretch + damped spring physics
  */
 class SpringVolumePill @JvmOverloads constructor(
     context: Context,
@@ -36,6 +41,17 @@ class SpringVolumePill @JvmOverloads constructor(
 ) : View(context, attrs, defStyleAttr) {
 
     enum class IconType { MEDIA, RING, NOTIF, ALARM, APP }
+
+    private data class SparkleParticle(
+        var xNorm: Float,
+        var yPx: Float,
+        var vyPxPerSec: Float,
+        var vxPxPerSec: Float,
+        var radiusPx: Float,
+        var alpha: Float,
+        var life: Float,
+        var maxLife: Float
+    )
 
     var iconType: IconType = IconType.MEDIA
         set(value) {
@@ -55,7 +71,7 @@ class SpringVolumePill @JvmOverloads constructor(
             invalidate()
         }
 
-    var currentLevel: Int = 8
+    var currentLevel: Int = 0
         private set
 
     var springStiffness: Float = 380f
@@ -82,19 +98,28 @@ class SpringVolumePill @JvmOverloads constructor(
     var onLevelChanged: ((level: Int, fromUser: Boolean) -> Unit)? = null
     var onInteractionChanged: ((interacting: Boolean) -> Unit)? = null
 
-    private var visualProgress: Float = 0.55f // 0..1 animated
-    private var stretchY: Float = 0f          // -1..1 elastic overscroll
+    private var visualProgress: Float = 0f // 0..1 animated
+    private var prevProgress: Float = 0f
+    private var stretchY: Float = 0f       // -1..1 elastic overscroll
     private var touchY: Float = -1f
     private var touchAlpha: Float = 0f
-    private var isDragging = false
     private var lastHapticStep = -1
+
+    // Liquid wave & particle state
+    private var wavePhase: Float = Random.nextFloat() * 6.28f
+    private var waveEnergy: Float = 0f
+    private var mistAlpha: Float = 0f
+    private var lastFrameMs: Long = 0L
+    private var animScheduled = false
+    private val particles = mutableListOf<SparkleParticle>()
 
     private val trackRect = RectF()
     private val clipPath = Path()
-    private val fillPath = Path()
-    private val tmpRect = RectF()
+    private val wavePath = Path()
 
     private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val topMistPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val waveGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = dp(1.25f)
@@ -102,14 +127,16 @@ class SpringVolumePill @JvmOverloads constructor(
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
     }
+    private val particlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+    }
     private val shimmerPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val iconPaintLight = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(235, 255, 255, 255)
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
     private val iconPaintDark = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.rgb(20, 16, 34)
+        color = Color.rgb(66, 66, 70)
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
@@ -121,7 +148,12 @@ class SpringVolumePill @JvmOverloads constructor(
     private val progressProperty = object : FloatPropertyCompat<SpringVolumePill>("visualProgress") {
         override fun getValue(view: SpringVolumePill): Float = view.visualProgress
         override fun setValue(view: SpringVolumePill, value: Float) {
+            val delta = value - view.visualProgress
+            view.prevProgress = view.visualProgress
             view.visualProgress = value.coerceIn(0f, 1.03f)
+            if (abs(delta) > 0.0015f) {
+                view.exciteWave(abs(delta) * 16f)
+            }
             view.invalidate()
         }
     }
@@ -164,6 +196,11 @@ class SpringVolumePill @JvmOverloads constructor(
         }
     }
 
+    private val frameTick = Runnable {
+        animScheduled = false
+        stepLiquidSimulation()
+    }
+
     init {
         isClickable = true
         isFocusable = true
@@ -180,12 +217,17 @@ class SpringVolumePill @JvmOverloads constructor(
 
     fun setLevel(level: Int, animate: Boolean = true) {
         val clamped = level.coerceIn(0, maxLevel)
+        val changed = clamped != currentLevel
         currentLevel = clamped
         val target = clamped.toFloat() / maxLevel.toFloat()
         if (animate) {
             progressSpring.animateToFinalPosition(target)
-            if (elasticStretchEnabled && (clamped == maxLevel || clamped == 0)) {
-                val impulse = if (clamped == maxLevel) 0.35f else -0.35f
+            if (changed) {
+                exciteWave(0.85f)
+                spawnSparkles(count = if (clamped > 0) 6 else 3)
+            }
+            if (elasticStretchEnabled && (clamped == maxLevel || clamped == 0) && changed) {
+                val impulse = if (clamped == maxLevel) 0.30f else -0.30f
                 stretchY = impulse
                 applyElasticTransform()
                 stretchSpring.animateToFinalPosition(0f)
@@ -198,19 +240,89 @@ class SpringVolumePill @JvmOverloads constructor(
     }
 
     fun playEntrancePulse() {
-        scaleX = 0.88f
-        scaleY = 0.84f
+        scaleX = 0.90f
+        scaleY = 0.86f
         alpha = 0f
         animate()
             .scaleX(1f)
             .scaleY(1f)
             .alpha(1f)
-            .setDuration(260)
+            .setDuration(240)
             .start()
         val target = currentLevel.toFloat() / maxLevel.toFloat()
-        progressSpring.cancel()
-        visualProgress = (target - 0.10f).coerceAtLeast(0f)
-        progressSpring.animateToFinalPosition(target)
+        if (target > 0.02f) {
+            exciteWave(0.95f)
+            spawnSparkles(count = 7)
+            progressSpring.cancel()
+            visualProgress = (target - 0.08f).coerceAtLeast(0f)
+            progressSpring.animateToFinalPosition(target)
+        }
+    }
+
+    private fun exciteWave(amount: Float) {
+        waveEnergy = (waveEnergy + amount).coerceAtMost(1.35f)
+        mistAlpha = (mistAlpha + amount * 0.85f).coerceAtMost(1f)
+        scheduleFrame()
+    }
+
+    private fun spawnSparkles(count: Int) {
+        if (height <= 0 || width <= 0) return
+        val topInset = dp(2f)
+        val bottomInset = dp(2f)
+        val fillTop = (height - bottomInset) - ((height - topInset - bottomInset) * visualProgress.coerceIn(0f, 1f))
+        repeat(count) {
+            if (particles.size > 26) particles.removeAt(0)
+            val life = 0.55f + Random.nextFloat() * 0.75f
+            particles.add(
+                SparkleParticle(
+                    xNorm = 0.14f + Random.nextFloat() * 0.72f,
+                    yPx = fillTop - Random.nextFloat() * dp(18f),
+                    vyPxPerSec = dp(38f + Random.nextFloat() * 58f),
+                    vxPxPerSec = (Random.nextFloat() - 0.5f) * dp(18f),
+                    radiusPx = dp(0.9f + Random.nextFloat() * 1.4f),
+                    alpha = 0.45f + Random.nextFloat() * 0.50f,
+                    life = 0f,
+                    maxLife = life
+                )
+            )
+        }
+        scheduleFrame()
+    }
+
+    private fun scheduleFrame() {
+        if (!animScheduled) {
+            animScheduled = true
+            lastFrameMs = if (lastFrameMs == 0L) SystemClock.uptimeMillis() else lastFrameMs
+            postOnAnimation(frameTick)
+        }
+    }
+
+    private fun stepLiquidSimulation() {
+        val now = SystemClock.uptimeMillis()
+        val dt = ((now - lastFrameMs).coerceIn(1L, 48L)) / 1000f
+        lastFrameMs = now
+
+        wavePhase += dt * (7.5f + waveEnergy * 6f)
+        waveEnergy *= (1f - dt * 2.4f).coerceAtLeast(0f)
+        mistAlpha *= (1f - dt * 1.8f).coerceAtLeast(0f)
+
+        val it = particles.iterator()
+        while (it.hasNext()) {
+            val p = it.next()
+            p.life += dt
+            p.yPx -= p.vyPxPerSec * dt
+            p.xNorm += (p.vxPxPerSec * dt) / width.coerceAtLeast(1)
+            if (p.life >= p.maxLife || p.yPx < dp(8f)) {
+                it.remove()
+            }
+        }
+
+        invalidate()
+        if (waveEnergy > 0.02f || mistAlpha > 0.02f || particles.isNotEmpty()) {
+            scheduleFrame()
+        } else {
+            lastFrameMs = 0L
+        }
     }
 
     private fun applyElasticTransform() {
@@ -221,9 +333,9 @@ class SpringVolumePill @JvmOverloads constructor(
             return
         }
         val mag = abs(stretchY)
-        scaleY = 1f + mag * 0.085f
-        scaleX = 1f - mag * 0.045f
-        translationY = -stretchY * dp(11f)
+        scaleY = 1f + mag * 0.065f
+        scaleX = 1f - mag * 0.032f
+        translationY = -stretchY * dp(8f)
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -241,7 +353,6 @@ class SpringVolumePill @JvmOverloads constructor(
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 parent?.requestDisallowInterceptTouchEvent(true)
-                isDragging = true
                 touchY = event.y
                 touchGlowSpring.animateToFinalPosition(1f)
                 onInteractionChanged?.invoke(true)
@@ -256,7 +367,6 @@ class SpringVolumePill @JvmOverloads constructor(
             }
 
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                isDragging = false
                 touchGlowSpring.animateToFinalPosition(0f)
                 stretchSpring.animateToFinalPosition(0f)
                 val snapped = currentLevel.toFloat() / maxLevel.toFloat()
@@ -273,22 +383,25 @@ class SpringVolumePill @JvmOverloads constructor(
         val raw = 1f - ((y - topPad) / usableH)
         val clamped = raw.coerceIn(0f, 1f)
 
-        // Elastic overscroll beyond 0 or 1
         if (elasticStretchEnabled) {
             stretchY = when {
-                raw > 1f -> ((raw - 1f) * 1.4f).coerceAtMost(0.95f)
-                raw < 0f -> (raw * 1.4f).coerceAtLeast(-0.95f)
+                raw > 1f -> ((raw - 1f) * 1.25f).coerceAtMost(0.90f)
+                raw < 0f -> (raw * 1.25f).coerceAtLeast(-0.90f)
                 else -> 0f
             }
             applyElasticTransform()
         }
 
-        // Smooth drag tracking through spring for liquid feel
         progressSpring.animateToFinalPosition(clamped)
+        exciteWave(0.32f)
+        if (Random.nextFloat() < 0.65f) {
+            spawnSparkles(count = 2)
+        }
 
         val newLevel = (clamped * maxLevel).roundToInt().coerceIn(0, maxLevel)
         if (newLevel != currentLevel) {
             currentLevel = newLevel
+            spawnSparkles(count = 4)
             if (hapticsEnabled && newLevel != lastHapticStep) {
                 lastHapticStep = newLevel
                 val feedback = if (newLevel == 0 || newLevel == maxLevel) {
@@ -307,44 +420,99 @@ class SpringVolumePill @JvmOverloads constructor(
         super.onDraw(canvas)
         val w = width.toFloat()
         val h = height.toFloat()
-        val inset = dp(2f)
+        val inset = dp(1.5f)
         trackRect.set(inset, inset, w - inset, h - inset)
-        val corner = min(trackRect.width(), trackRect.height()) * 0.44f
+        val corner = min(trackRect.width(), trackRect.height()) * 0.5f
 
-        // 1. Frosted glass track body
-        val bgAlpha = (glassOpacityPercent * 2.1f).toInt().coerceIn(70, 220)
-        trackPaint.shader = LinearGradient(
-            0f, 0f, w, h,
-            intArrayOf(
-                Color.argb(bgAlpha, 34, 30, 52),
-                Color.argb((bgAlpha * 0.88f).toInt(), 20, 18, 32)
-            ),
-            null,
-            Shader.TileMode.CLAMP
-        )
         clipPath.reset()
         clipPath.addRoundRect(trackRect, corner, corner, Path.Direction.CW)
+
         canvas.save()
         canvas.clipPath(clipPath)
+
+        // 1. Dark smoky frosted glass body
+        val bgAlpha = (glassOpacityPercent * 1.75f).toInt().coerceIn(55, 195)
+        trackPaint.shader = LinearGradient(
+            0f, trackRect.top, 0f, trackRect.bottom,
+            intArrayOf(
+                Color.argb((bgAlpha * 0.68f).toInt(), 92, 92, 98),
+                Color.argb((bgAlpha * 0.78f).toInt(), 36, 36, 40),
+                Color.argb(bgAlpha, 12, 12, 14)
+            ),
+            floatArrayOf(0f, 0.38f, 1f),
+            Shader.TileMode.CLAMP
+        )
         canvas.drawRoundRect(trackRect, corner, corner, trackPaint)
 
-        // 2. White liquid fill with smooth spring height
-        val fillTop = trackRect.bottom - (trackRect.height() * visualProgress.coerceIn(0f, 1f))
-        if (fillTop < trackRect.bottom) {
-            tmpRect.set(trackRect.left, fillTop, trackRect.right, trackRect.bottom)
-            fillPath.reset()
-            fillPath.addRect(tmpRect, Path.Direction.CW)
-            canvas.drawPath(fillPath, fillPaint)
+        // 2. Soft top luminous frosted arch sheen (signature look from reference)
+        topMistPaint.shader = LinearGradient(
+            0f, trackRect.top, 0f, trackRect.top + trackRect.height() * 0.38f,
+            intArrayOf(
+                Color.argb(95, 255, 255, 255),
+                Color.argb(28, 255, 255, 255),
+                Color.argb(0, 255, 255, 255)
+            ),
+            floatArrayOf(0f, 0.45f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(trackRect.left, trackRect.top, trackRect.right, trackRect.top + trackRect.height() * 0.42f, topMistPaint)
+
+        // 3. Organic liquid wave fill rising from bottom
+        val p = visualProgress.coerceIn(0f, 1f)
+        val fillTop = trackRect.bottom - (trackRect.height() * p)
+        val waveAmp = if (p > 0.01f && p < 0.99f) {
+            dp(1.2f) + waveEnergy * dp(4.8f)
+        } else 0f
+
+        if (p > 0.005f) {
+            // Soft luminous mist halo directly above the wave surface
+            val glowHeight = dp(30f) + waveEnergy * dp(32f)
+            val glowStrength = (65 + (mistAlpha * 90)).toInt().coerceIn(55, 170)
+            waveGlowPaint.shader = LinearGradient(
+                0f, fillTop - glowHeight, 0f, fillTop + dp(4f),
+                intArrayOf(
+                    Color.argb(0, 255, 255, 255),
+                    Color.argb((glowStrength * 0.45f).toInt(), 255, 255, 255),
+                    Color.argb(glowStrength, 255, 255, 255)
+                ),
+                floatArrayOf(0f, 0.55f, 1f),
+                Shader.TileMode.CLAMP
+            )
+            canvas.drawRect(trackRect.left, fillTop - glowHeight, trackRect.right, fillTop + dp(4f), waveGlowPaint)
+
+            // Build smooth wave meniscus path
+            wavePath.reset()
+            val segments = 20
+            wavePath.moveTo(trackRect.left, trackRect.bottom)
+            wavePath.lineTo(trackRect.left, fillTop)
+            for (i in 0..segments) {
+                val frac = i.toFloat() / segments.toFloat()
+                val x = trackRect.left + frac * trackRect.width()
+                val yOffset = (sin(frac * 6.283f + wavePhase) * waveAmp) +
+                    (sin(frac * 12.566f - wavePhase * 1.4f) * waveAmp * 0.35f)
+                wavePath.lineTo(x, fillTop + yOffset)
+            }
+            wavePath.lineTo(trackRect.right, trackRect.bottom)
+            wavePath.close()
+            canvas.drawPath(wavePath, fillPaint)
         }
 
-        // 3. Touch-tracking specular shimmer highlight
+        // 4. Rising glowing sparkle particles inside the capsule
+        for (pt in particles) {
+            val fade = 1f - (pt.life / pt.maxLife)
+            val a = (pt.alpha * fade * 255f).toInt().coerceIn(0, 255)
+            particlePaint.color = Color.argb(a, 255, 255, 255)
+            val px = trackRect.left + pt.xNorm * trackRect.width()
+            canvas.drawCircle(px, pt.yPx, pt.radiusPx, particlePaint)
+        }
+
+        // 5. Touch-tracking specular highlight
         if (specularShimmerEnabled && touchAlpha > 0.01f && touchY >= 0f) {
-            val shimmerRadius = trackRect.width() * 1.45f
             shimmerPaint.shader = RadialGradient(
-                w * 0.5f, touchY, shimmerRadius,
+                w * 0.5f, touchY, trackRect.width() * 1.4f,
                 intArrayOf(
-                    Color.argb((touchAlpha * 95).toInt(), 185, 165, 255),
-                    Color.argb(0, 185, 165, 255)
+                    Color.argb((touchAlpha * 68).toInt(), 255, 255, 255),
+                    Color.argb(0, 255, 255, 255)
                 ),
                 null,
                 Shader.TileMode.CLAMP
@@ -352,109 +520,109 @@ class SpringVolumePill @JvmOverloads constructor(
             canvas.drawRect(trackRect, shimmerPaint)
         }
 
-        // 4. Optional top percentage or app badge
-        val label = badgeText ?: if (trackRect.width() >= dp(52f)) {
-            "${((visualProgress.coerceIn(0f, 1f)) * 100).roundToInt()}"
-        } else null
-        if (label != null) {
-            badgePaint.textSize = dp(11.5f)
-            val labelY = trackRect.top + dp(21f)
-            badgePaint.color = if (fillTop <= labelY) Color.rgb(26, 22, 42) else Color.argb(200, 245, 243, 255)
+        // 6. Optional small app badge near top (for per-app sliders)
+        badgeText?.let { label ->
+            badgePaint.textSize = dp(10.5f)
+            val labelY = trackRect.top + dp(20f)
+            badgePaint.color = if (fillTop <= labelY) Color.rgb(34, 34, 38) else Color.argb(220, 255, 255, 255)
             canvas.drawText(label, w / 2f, labelY, badgePaint)
         }
 
-        // 5. Dynamic contrast-inverted icon (light above fill, dark inside fill)
+        // 7. Split-tone icon near the bottom (dim grey when muted, white above wave, dark inside fill)
         val cx = w / 2f
-        val cy = trackRect.bottom - dp(24f)
-        val iconSize = dp(10.5f)
+        val cy = trackRect.bottom - dp(28f)
+        val iconSize = dp(11.5f)
+        val muted = visualProgress <= 0.02f
 
-        // Draw white icon over full track
-        drawGlyph(canvas, cx, cy, iconSize, iconPaintLight)
+        iconPaintLight.color = if (muted) Color.argb(120, 235, 235, 240) else Color.argb(240, 255, 255, 255)
+        drawGlyph(canvas, cx, cy, iconSize, iconPaintLight, muted)
 
-        // Clip to liquid fill area and draw dark icon on top for seamless inversion
-        if (fillTop < cy + iconSize * 1.4f) {
+        if (p > 0.02f) {
             canvas.save()
-            canvas.clipRect(trackRect.left, fillTop, trackRect.right, trackRect.bottom)
-            drawGlyph(canvas, cx, cy, iconSize, iconPaintDark)
+            canvas.clipPath(wavePath)
+            drawGlyph(canvas, cx, cy, iconSize, iconPaintDark, muted = false)
             canvas.restore()
         }
 
         canvas.restore()
 
-        // 6. Specular glass rim stroke
+        // 8. Crisp specular glass rim stroke (brightest at top & bottom arches)
         borderPaint.shader = LinearGradient(
-            0f, 0f, w, h,
+            0f, trackRect.top, 0f, trackRect.bottom,
             intArrayOf(
-                Color.argb(120, 255, 255, 255),
-                Color.argb(45, 155, 123, 255),
-                Color.argb(85, 255, 255, 255)
+                Color.argb(220, 255, 255, 255),
+                Color.argb(105, 255, 255, 255),
+                Color.argb(55, 255, 255, 255),
+                Color.argb(145, 255, 255, 255)
             ),
-            null,
+            floatArrayOf(0f, 0.25f, 0.65f, 1f),
             Shader.TileMode.CLAMP
         )
         canvas.drawRoundRect(trackRect, corner, corner, borderPaint)
     }
 
-    private fun drawGlyph(canvas: Canvas, cx: Float, cy: Float, r: Float, paint: Paint) {
+    private fun drawGlyph(canvas: Canvas, cx: Float, cy: Float, r: Float, paint: Paint, muted: Boolean) {
         when (iconType) {
             IconType.MEDIA -> {
                 paint.style = Paint.Style.FILL
                 val speaker = Path().apply {
-                    moveTo(cx - r * 0.85f, cy - r * 0.35f)
-                    lineTo(cx - r * 0.35f, cy - r * 0.35f)
-                    lineTo(cx + r * 0.2f, cy - r * 0.85f)
-                    lineTo(cx + r * 0.2f, cy + r * 0.85f)
-                    lineTo(cx - r * 0.35f, cy + r * 0.35f)
-                    lineTo(cx - r * 0.85f, cy + r * 0.35f)
+                    moveTo(cx - r * 0.85f, cy - r * 0.34f)
+                    lineTo(cx - r * 0.32f, cy - r * 0.34f)
+                    lineTo(cx + r * 0.25f, cy - r * 0.88f)
+                    lineTo(cx + r * 0.25f, cy + r * 0.88f)
+                    lineTo(cx - r * 0.32f, cy + r * 0.34f)
+                    lineTo(cx - r * 0.85f, cy + r * 0.34f)
                     close()
                 }
                 canvas.drawPath(speaker, paint)
                 paint.style = Paint.Style.STROKE
                 paint.strokeWidth = dp(1.8f)
-                if (visualProgress > 0.05f) {
-                    val arc1 = RectF(cx + r * 0.28f, cy - r * 0.42f, cx + r * 0.72f, cy + r * 0.42f)
+                if (!muted) {
+                    val arc1 = RectF(cx + r * 0.30f, cy - r * 0.42f, cx + r * 0.72f, cy + r * 0.42f)
                     canvas.drawArc(arc1, -55f, 110f, false, paint)
-                }
-                if (visualProgress > 0.55f) {
-                    val arc2 = RectF(cx + r * 0.25f, cy - r * 0.78f, cx + r * 1.05f, cy + r * 0.78f)
-                    canvas.drawArc(arc2, -55f, 110f, false, paint)
-                }
-                if (visualProgress <= 0.02f) {
-                    canvas.drawLine(cx + r * 0.42f, cy - r * 0.32f, cx + r * 0.92f, cy + r * 0.32f, paint)
-                    canvas.drawLine(cx + r * 0.92f, cy - r * 0.32f, cx + r * 0.42f, cy + r * 0.32f, paint)
+                    if (visualProgress > 0.55f) {
+                        val arc2 = RectF(cx + r * 0.26f, cy - r * 0.78f, cx + r * 1.05f, cy + r * 0.78f)
+                        canvas.drawArc(arc2, -55f, 110f, false, paint)
+                    }
                 }
             }
 
             IconType.RING -> {
+                // Music note icon matching the reference video
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = dp(1.9f)
+                canvas.drawLine(cx + r * 0.16f, cy - r * 0.78f, cx + r * 0.16f, cy + r * 0.46f, paint)
+                canvas.drawLine(cx + r * 0.16f, cy - r * 0.78f, cx + r * 0.72f, cy - r * 0.56f, paint)
                 paint.style = Paint.Style.FILL
-                val bell = Path().apply {
-                    moveTo(cx, cy - r * 0.82f)
-                    cubicTo(cx - r * 0.65f, cy - r * 0.75f, cx - r * 0.65f, cy + r * 0.2f, cx - r * 0.85f, cy + r * 0.48f)
-                    lineTo(cx + r * 0.85f, cy + r * 0.48f)
-                    cubicTo(cx + r * 0.65f, cy + r * 0.2f, cx + r * 0.65f, cy - r * 0.75f, cx, cy - r * 0.82f)
-                    close()
-                }
-                canvas.drawPath(bell, paint)
-                canvas.drawCircle(cx, cy + r * 0.7f, r * 0.22f, paint)
+                canvas.drawCircle(cx - r * 0.18f, cy + r * 0.48f, r * 0.33f, paint)
             }
 
             IconType.NOTIF -> {
-                paint.style = Paint.Style.STROKE
-                paint.strokeWidth = dp(1.9f)
-                val rect = RectF(cx - r * 0.78f, cy - r * 0.58f, cx + r * 0.78f, cy + r * 0.46f)
-                canvas.drawRoundRect(rect, r * 0.32f, r * 0.32f, paint)
                 paint.style = Paint.Style.FILL
-                canvas.drawCircle(cx + r * 0.58f, cy - r * 0.52f, r * 0.28f, paint)
+                val bell = Path().apply {
+                    moveTo(cx, cy - r * 0.84f)
+                    cubicTo(cx - r * 0.62f, cy - r * 0.76f, cx - r * 0.62f, cy + r * 0.18f, cx - r * 0.86f, cy + r * 0.48f)
+                    lineTo(cx + r * 0.86f, cy + r * 0.48f)
+                    cubicTo(cx + r * 0.62f, cy + r * 0.18f, cx + r * 0.62f, cy - r * 0.76f, cx, cy - r * 0.84f)
+                    close()
+                }
+                canvas.drawPath(bell, paint)
+                canvas.drawCircle(cx, cy + r * 0.68f, r * 0.20f, paint)
             }
 
             IconType.ALARM -> {
+                paint.style = Paint.Style.FILL
+                canvas.drawCircle(cx, cy + r * 0.08f, r * 0.72f, paint)
+                // Clock hands carved with contrast
+                val oldColor = paint.color
                 paint.style = Paint.Style.STROKE
-                paint.strokeWidth = dp(1.9f)
-                canvas.drawCircle(cx, cy + r * 0.08f, r * 0.68f, paint)
-                canvas.drawLine(cx, cy - r * 0.28f, cx, cy + r * 0.08f, paint)
-                canvas.drawLine(cx, cy + r * 0.08f, cx + r * 0.32f, cy + r * 0.24f, paint)
-                canvas.drawLine(cx - r * 0.76f, cy - r * 0.58f, cx - r * 0.42f, cy - r * 0.84f, paint)
-                canvas.drawLine(cx + r * 0.76f, cy - r * 0.58f, cx + r * 0.42f, cy - r * 0.84f, paint)
+                paint.strokeWidth = dp(1.8f)
+                paint.color = if (visualProgress > 0.22f) Color.WHITE else Color.rgb(24, 24, 28)
+                canvas.drawLine(cx, cy - r * 0.24f, cx, cy + r * 0.10f, paint)
+                canvas.drawLine(cx, cy + r * 0.10f, cx + r * 0.30f, cy + r * 0.26f, paint)
+                paint.color = oldColor
+                canvas.drawLine(cx - r * 0.82f, cy - r * 0.56f, cx - r * 0.46f, cy - r * 0.86f, paint)
+                canvas.drawLine(cx + r * 0.82f, cy - r * 0.56f, cx + r * 0.46f, cy - r * 0.86f, paint)
             }
 
             IconType.APP -> {
@@ -465,6 +633,13 @@ class SpringVolumePill @JvmOverloads constructor(
                 paint.style = Paint.Style.FILL
                 canvas.drawCircle(cx, cy, r * 0.26f, paint)
             }
+        }
+
+        // Diagonal slash across icon when muted (matching reference video)
+        if (muted) {
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = dp(1.9f)
+            canvas.drawLine(cx - r * 0.82f, cy - r * 0.82f, cx + r * 0.82f, cy + r * 0.82f, paint)
         }
     }
 

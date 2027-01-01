@@ -169,7 +169,7 @@ class MainActivity : AppCompatActivity() {
 
             previewPanel = GlassVolumePanelView(this@MainActivity).apply {
                 this.config = this@MainActivity.config.copy(timeoutMs = 60_000)
-                setStreamLevels(10, 15, 7, 15, 8, 15, 11, 15)
+                setStreamLevels(4, 15, 0, 15, 0, 15, 6, 15)
                 setActiveApps(
                     listOf(
                         AppVolumeItem("com.spotify.music", "Spot", 82),

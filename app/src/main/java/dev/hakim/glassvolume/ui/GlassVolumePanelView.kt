@@ -781,14 +781,14 @@ class GlassVolumePanelView @JvmOverloads constructor(
         val dir = if (config.side == PanelSide.RIGHT) 1f else -1f
         val showApps = appPills.isNotEmpty() && config.perAppVolume
 
-        // 1. Compact column glides gently inward and fades out cleanly (0.00 -> 0.26)
-        val compactAlpha = 1f - smoothstep(0f, 0.26f, p)
+        // 1. Compact column glides gently inward and fades out crisply (0.00 -> 0.20)
+        val compactAlpha = 1f - smoothstep(0f, 0.20f, p)
         if (compactAlpha > 0.005f) {
             if (compactColumn.visibility != View.VISIBLE) compactColumn.visibility = View.VISIBLE
             compactColumn.pivotX = if (config.side == PanelSide.RIGHT) compactColumn.width.toFloat() else 0f
             compactColumn.pivotY = compactColumn.height * 0.5f
             compactColumn.alpha = compactAlpha
-            val compactT = (p / 0.26f).coerceIn(0f, 1f)
+            val compactT = (p / 0.20f).coerceIn(0f, 1f)
             compactColumn.scaleX = 1f - 0.10f * compactT
             compactColumn.scaleY = 1f - 0.05f * compactT
             compactColumn.translationX = -dir * dp(6) * compactT
@@ -797,10 +797,10 @@ class GlassVolumePanelView @JvmOverloads constructor(
             if (compactColumn.visibility == View.VISIBLE) compactColumn.visibility = View.INVISIBLE
         }
 
-        // 2. Expanded glass card blooms in (0.16 -> 0.42) with zero dead/blank frame,
-        //    strictly anchored to the screen edge inside the fixed-size overlay surface.
-        val cardAlpha = smoothstep(0.16f, 0.42f, rawP)
-        val cardT = smoothstep(0.10f, 1.0f, p)
+        // 2. Expanded glass card blooms in (0.14 -> 0.34) with its pills ALREADY visible inside,
+        //    so a hollow empty dark rectangle can NEVER appear.
+        val cardAlpha = smoothstep(0.14f, 0.34f, rawP)
+        val cardT = smoothstep(0.08f, 1.0f, p)
         if (cardAlpha > 0.005f) {
             if (cardContainer.visibility != View.VISIBLE) cardContainer.visibility = View.VISIBLE
             cardContainer.morphFraction = 1f
@@ -809,44 +809,45 @@ class GlassVolumePanelView @JvmOverloads constructor(
             cardContainer.alpha = cardAlpha
             // Keep peak overshoot tiny (<= 1.6%) so it fits comfortably inside the 6dp window margin
             val overshoot = (rawP - 1f).coerceIn(0f, 0.08f)
-            cardContainer.scaleX = 0.56f + 0.44f * cardT + overshoot * 0.20f
-            cardContainer.scaleY = 0.92f + 0.08f * cardT + overshoot * 0.12f
+            cardContainer.scaleX = 0.64f + 0.36f * cardT + overshoot * 0.20f
+            cardContainer.scaleY = 0.94f + 0.06f * cardT + overshoot * 0.12f
             cardContainer.translationX = 0f
         } else {
             cardContainer.alpha = 0f
             if (cardContainer.visibility == View.VISIBLE) cardContainer.visibility = View.INVISIBLE
         }
 
-        // 3. Subtle staggered fan-in for the 4 pills inside the intact scaling card
+        // 3. Subtle staggered fan-in for the 4 pills inside the intact scaling card.
+        //    Keep base alpha >= 0.68 so cardContainer NEVER looks hollow on the first frames.
         val orderedPills = if (config.side == PanelSide.RIGHT) {
             listOf(alarmPill, notifPill, ringPill, mediaPill)
         } else {
             listOf(mediaPill, ringPill, notifPill, alarmPill)
         }
         orderedPills.forEachIndexed { i, pill ->
-            val start = 0.22f + i * 0.04f
-            val end = (start + 0.40f).coerceAtMost(1f)
+            val start = 0.10f + i * 0.03f
+            val end = (start + 0.32f).coerceAtMost(1f)
             val lp = smoothstep(start, end, p)
-            pill.alpha = lp
-            pill.translationX = dir * dp(8) * (1f - lp)
+            pill.alpha = 0.68f + 0.32f * lp
+            pill.translationX = dir * dp(6) * (1f - lp)
             pill.scaleX = 0.95f + 0.05f * lp
             pill.scaleY = 0.95f + 0.05f * lp
         }
 
-        // 4. Bottom controls & active app pills glide in softly in lockstep
-        val ctrlP = smoothstep(0.28f, 0.80f, p)
-        bottomControlsRow.alpha = ctrlP
-        bottomControlsRow.translationY = dp(5) * (1f - ctrlP)
-        bottomControlsRow.scaleX = 0.95f + 0.05f * ctrlP
-        bottomControlsRow.scaleY = 0.95f + 0.05f * ctrlP
+        // 4. Bottom controls & active app pills glide in softly in lockstep (no hollow gap)
+        val ctrlP = smoothstep(0.12f, 0.56f, p)
+        bottomControlsRow.alpha = 0.68f + 0.32f * ctrlP
+        bottomControlsRow.translationY = dp(4) * (1f - ctrlP)
+        bottomControlsRow.scaleX = 0.96f + 0.04f * ctrlP
+        bottomControlsRow.scaleY = 0.96f + 0.04f * ctrlP
 
-        if (showApps && (appsRow.visibility == View.VISIBLE || p > 0.20f)) {
-            val appP = smoothstep(0.32f, 0.86f, p)
+        if (showApps && (appsRow.visibility == View.VISIBLE || p > 0.14f)) {
+            val appP = smoothstep(0.16f, 0.62f, p)
             if (appsHeader.visibility != View.VISIBLE) appsHeader.visibility = View.VISIBLE
             if (appsRow.visibility != View.VISIBLE) appsRow.visibility = View.VISIBLE
-            appsHeader.alpha = appP
-            appsRow.alpha = appP
-            appsRow.translationY = dp(6) * (1f - appP)
+            appsHeader.alpha = 0.68f + 0.32f * appP
+            appsRow.alpha = 0.68f + 0.32f * appP
+            appsRow.translationY = dp(5) * (1f - appP)
         }
     }
 

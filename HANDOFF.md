@@ -3,9 +3,13 @@
 ## Current State
 - Standalone Android + LSPosed module (`dev.hakim.glassvolume`) written from scratch in Kotlin.
 - Targets Samsung Galaxy S23 (`SM-S911B`), One UI 9 (Android 17), temporary root + LSPosed (`com.android.systemui` scope).
-- Current version: **`v1.2.7` (`versionCode = 128`)**, built and published automatically via GitHub Actions (`.github/workflows/build.yml`).
+- Current version: **`v1.2.8` (`versionCode = 129`)**, built and published automatically via GitHub Actions (`.github/workflows/build.yml`).
 
 ## Completed
+- **v1.2.8:**
+  - Fixed empty hollow dark box distortion seen at `00:00` of the `v1.2.7` Gallery screen recording (`GlassVolumePanelView.kt`):
+    - Root cause: `cardContainer` began fading in at `p = 0.16` while the 4 pills and bottom controls started at `p = 0.22–0.34`, multiplying `cardContainer.alpha * 0f` and displaying an empty translucent rounded rectangle before the pills appeared.
+    - Fix: Gave `orderedPills`, `bottomControlsRow`, and `appsRow`/`appsHeader` a `0.68f + 0.32f * lp` base alpha starting earlier (`0.10–0.16`) alongside a tighter handoff (`compactAlpha: 0.00–0.20`, `cardAlpha: 0.14–0.34`, `cardContainer.scaleX: 0.64–1.00`).
 - **v1.2.7:**
   - Fixed root causes uncovered by `v1.2.6` screen recording, Gallery screenshot (`Screenshot_20270101_193553_Gallery.jpg`), and Vector logs:
     - **Eliminated double-image ghosting & S-curve border warp on expand/collapse (`GlassVolumePanelView.kt`, `VolumeHookEntry.kt`):** Kept `compactColumn` and `cardContainer` at stable overlay bounds (`View.INVISIBLE` instead of `View.GONE`) using a reflection-guarded `ViewTreeObserver.OnComputeInternalInsetsListener` (`TOUCHABLE_INSETS_REGION`) paired with `FLAG_NOT_TOUCH_MODAL`. The `WindowManager` `TYPE_VOLUME_OVERLAY` surface no longer resizes between compact (`~78dp`) and expanded (`~280dp`) mid-animation, preventing `BLASTBufferQueue` race conditions and `compactColumn` coordinate jumps.

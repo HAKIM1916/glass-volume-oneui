@@ -19,7 +19,7 @@ import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
-import android.view.animation.OvershootInterpolator
+import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -537,9 +537,16 @@ class GlassVolumePanelView @JvmOverloads constructor(
         updateModeVisibility(animate = false)
     }
 
+    private val expandInterpolator = PathInterpolator(0.20f, 1.0f, 0.30f, 1.0f)
+    private val collapseInterpolator = PathInterpolator(0.40f, 0.0f, 0.20f, 1.0f)
+
     private fun updateModeVisibility(animate: Boolean) {
         val showView: View = if (isExpanded) cardContainer else compactColumn
         val hideView: View = if (isExpanded) compactColumn else cardContainer
+        val dir = if (config.side == PanelSide.RIGHT) 1f else -1f
+
+        showView.animate().cancel()
+        hideView.animate().cancel()
 
         if (isExpanded && appPills.isNotEmpty() && config.perAppVolume) {
             appsHeader.visibility = View.VISIBLE
@@ -551,32 +558,64 @@ class GlassVolumePanelView @JvmOverloads constructor(
 
         if (!animate) {
             hideView.visibility = View.GONE
+            hideView.alpha = 1f
+            hideView.translationX = 0f
+            hideView.scaleX = 1f
+            hideView.scaleY = 1f
             showView.visibility = View.VISIBLE
             showView.alpha = 1f
+            showView.translationX = 0f
             showView.scaleX = 1f
             showView.scaleY = 1f
             return
         }
 
-        hideView.visibility = View.GONE
+        val expandDuration = 420L
+        val collapseDuration = 320L
+        val outDuration = if (isExpanded) 190L else 170L
+        val inDuration = if (isExpanded) expandDuration else collapseDuration
+        val easing = if (isExpanded) expandInterpolator else collapseInterpolator
+
+        // Smoothly glide and fade out the outgoing view instead of snapping it to GONE in 0ms
+        hideView.animate()
+            .alpha(0f)
+            .scaleX(if (isExpanded) 0.88f else 0.82f)
+            .scaleY(if (isExpanded) 0.94f else 0.92f)
+            .translationX(dir * dp(if (isExpanded) 8 else 20))
+            .setDuration(outDuration)
+            .setInterpolator(collapseInterpolator)
+            .withEndAction {
+                hideView.visibility = View.GONE
+                hideView.alpha = 1f
+                hideView.translationX = 0f
+                hideView.scaleX = 1f
+                hideView.scaleY = 1f
+            }
+            .start()
+
+        // Smoothly expand and glide in the incoming view from the screen edge
         showView.visibility = View.VISIBLE
-        showView.alpha = 0.25f
-        showView.scaleX = 0.88f
-        showView.scaleY = 0.90f
+        showView.pivotX = if (config.side == PanelSide.RIGHT) showView.width.toFloat().takeIf { it > 0 } ?: 0f else 0f
+        showView.alpha = 0f
+        showView.translationX = dir * dp(if (isExpanded) 28 else 14)
+        showView.scaleX = if (isExpanded) 0.78f else 0.90f
+        showView.scaleY = if (isExpanded) 0.90f else 0.94f
         showView.animate()
             .alpha(1f)
+            .translationX(0f)
             .scaleX(1f)
             .scaleY(1f)
-            .setDuration(230)
-            .setInterpolator(OvershootInterpolator(1.08f))
+            .setStartDelay(if (isExpanded) 45L else 35L)
+            .setDuration(inDuration)
+            .setInterpolator(easing)
             .start()
 
         if (isExpanded) {
             listOf(mediaPill, ringPill, notifPill, alarmPill).forEachIndexed { i, pill ->
-                pill.postDelayed({ pill.playEntrancePulse() }, (i * 28).toLong())
+                pill.postDelayed({ pill.playEntrancePulse() }, (90 + i * 48).toLong())
             }
         } else {
-            compactPill.playEntrancePulse()
+            compactPill.postDelayed({ compactPill.playEntrancePulse() }, 70L)
         }
     }
 

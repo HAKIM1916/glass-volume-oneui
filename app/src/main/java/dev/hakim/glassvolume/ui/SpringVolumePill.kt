@@ -445,8 +445,9 @@ class SpringVolumePill @JvmOverloads constructor(
         canvas.drawRoundRect(trackRect, corner, corner, trackPaint)
 
         // 2. Soft top luminous frosted arch sheen (signature look from reference)
+        val sheenEnd = trackRect.top + trackRect.height() * 0.40f
         topMistPaint.shader = LinearGradient(
-            0f, trackRect.top, 0f, trackRect.top + trackRect.height() * 0.38f,
+            0f, trackRect.top, 0f, sheenEnd,
             intArrayOf(
                 Color.argb(95, 255, 255, 255),
                 Color.argb(28, 255, 255, 255),
@@ -455,43 +456,60 @@ class SpringVolumePill @JvmOverloads constructor(
             floatArrayOf(0f, 0.45f, 1f),
             Shader.TileMode.CLAMP
         )
-        canvas.drawRect(trackRect.left, trackRect.top, trackRect.right, trackRect.top + trackRect.height() * 0.42f, topMistPaint)
+        canvas.drawRect(trackRect.left, trackRect.top, trackRect.right, sheenEnd, topMistPaint)
 
         // 3. Organic liquid wave fill rising from bottom
         val p = visualProgress.coerceIn(0f, 1f)
         val fillTop = trackRect.bottom - (trackRect.height() * p)
+        // Smooth, restrained wave amplitude so it never creates jagged creases or black gaps
+        val nearEdgeFade = (min(p, 1f - p) / 0.10f).coerceIn(0f, 1f)
         val waveAmp = if (p > 0.01f && p < 0.99f) {
-            dp(1.2f) + waveEnergy * dp(4.8f)
+            (dp(0.8f) + waveEnergy * dp(2.4f)) * nearEdgeFade
         } else 0f
 
         if (p > 0.005f) {
-            // Soft luminous mist halo directly above the wave surface
-            val glowHeight = dp(30f) + waveEnergy * dp(32f)
-            val glowStrength = (65 + (mistAlpha * 90)).toInt().coerceIn(55, 170)
+            // Soft luminous mist halo drawn behind the white fill; bottom extends past wave trough
+            // so there is never an exposed horizontal edge or dark seam.
+            val glowHeight = dp(28f) + waveEnergy * dp(26f)
+            val glowStrength = (58 + (mistAlpha * 78)).toInt().coerceIn(50, 150)
+            val glowBottom = (fillTop + waveAmp + dp(10f)).coerceAtMost(trackRect.bottom)
             waveGlowPaint.shader = LinearGradient(
-                0f, fillTop - glowHeight, 0f, fillTop + dp(4f),
+                0f, fillTop - glowHeight, 0f, glowBottom,
                 intArrayOf(
                     Color.argb(0, 255, 255, 255),
-                    Color.argb((glowStrength * 0.45f).toInt(), 255, 255, 255),
+                    Color.argb((glowStrength * 0.42f).toInt(), 255, 255, 255),
                     Color.argb(glowStrength, 255, 255, 255)
                 ),
-                floatArrayOf(0f, 0.55f, 1f),
+                floatArrayOf(0f, 0.58f, 1f),
                 Shader.TileMode.CLAMP
             )
-            canvas.drawRect(trackRect.left, fillTop - glowHeight, trackRect.right, fillTop + dp(4f), waveGlowPaint)
+            canvas.drawRect(trackRect.left, fillTop - glowHeight, trackRect.right, glowBottom, waveGlowPaint)
 
-            // Build smooth wave meniscus path
+            // Build smooth quadratic Bezier wave meniscus path (no sharp polyline kinks)
             wavePath.reset()
-            val segments = 20
-            wavePath.moveTo(trackRect.left, trackRect.bottom)
-            wavePath.lineTo(trackRect.left, fillTop)
-            for (i in 0..segments) {
-                val frac = i.toFloat() / segments.toFloat()
-                val x = trackRect.left + frac * trackRect.width()
-                val yOffset = (sin(frac * 6.283f + wavePhase) * waveAmp) +
-                    (sin(frac * 12.566f - wavePhase * 1.4f) * waveAmp * 0.35f)
-                wavePath.lineTo(x, fillTop + yOffset)
+            val segments = 24
+            val stepW = trackRect.width() / segments.toFloat()
+            fun waveY(index: Int): Float {
+                val frac = index.toFloat() / segments.toFloat()
+                val offset = (sin(frac * 6.283185f + wavePhase) * waveAmp) +
+                    (sin(frac * 12.56637f - wavePhase * 1.25f) * waveAmp * 0.22f)
+                return (fillTop + offset).coerceIn(trackRect.top, trackRect.bottom)
             }
+
+            wavePath.moveTo(trackRect.left, trackRect.bottom)
+            var prevX = trackRect.left
+            var prevY = waveY(0)
+            wavePath.lineTo(prevX, prevY)
+            for (i in 1..segments) {
+                val curX = trackRect.left + i * stepW
+                val curY = waveY(i)
+                val midX = (prevX + curX) * 0.5f
+                val midY = (prevY + curY) * 0.5f
+                wavePath.quadTo(prevX, prevY, midX, midY)
+                prevX = curX
+                prevY = curY
+            }
+            wavePath.lineTo(prevX, prevY)
             wavePath.lineTo(trackRect.right, trackRect.bottom)
             wavePath.close()
             canvas.drawPath(wavePath, fillPaint)

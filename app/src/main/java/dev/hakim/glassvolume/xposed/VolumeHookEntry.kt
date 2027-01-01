@@ -1,5 +1,6 @@
 package dev.hakim.glassvolume.xposed
 
+import android.app.Dialog
 import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.PackageManager
@@ -9,6 +10,7 @@ import android.media.session.MediaSessionManager
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
+import android.view.View
 import android.view.WindowManager
 import de.robv.android.xposed.IXposedHookLoadPackage
 import de.robv.android.xposed.XC_MethodHook
@@ -29,22 +31,49 @@ class VolumeHookEntry : IXposedHookLoadPackage {
         private const val SYSUI_PKG = "com.android.systemui"
         private const val SELF_PKG = "dev.hakim.glassvolume"
 
-        private val VOLUME_DIALOG_CANDIDATES = listOf(
-            "com.android.systemui.volume.VolumeDialogImpl",
-            "com.android.systemui.volume.SamsungVolumeDialogImpl",
-            "com.android.systemui.volume.view.standard.VolumePanelWindow"
+        // Samsung One UI 9 uses VolumePanelWindow & VolumePanelExpandWindow
+        private val VOLUME_WINDOW_TITLES = setOf(
+            "VolumePanelWindow",
+            "VolumePanelExpandWindow",
+            "VolumeDialog"
         )
+
+        private val VOLUME_DIALOG_CANDIDATES = listOf(
+            "com.android.systemui.volume.view.standard.VolumePanelWindow",
+            "com.android.systemui.volume.VolumeDialogImpl",
+            "com.android.systemui.volume.SamsungVolumeDialogImpl"
+        )
+
+        // WindowManager.LayoutParams.TYPE_VOLUME_OVERLAY (hidden constant)
+        private const val TYPE_VOLUME_OVERLAY = 2020
     }
 
     private var activePanelView: GlassVolumePanelView? = null
     private var windowManager: WindowManager? = null
-    private val mainHandler = Handler(Looper.getMainLooper())
-    private val prefs by lazy { XSharedPreferences(SELF_PKG, VolumeConfig.PREFS_NAME) }
+    private var prefsCache: XSharedPreferences? = null
+
+    // IMPORTANT: Must NOT instantiate Handler(Looper.getMainLooper()) in constructor!
+    // Vector/LSPosed instantiates modules during Zygote.forkCommon() when main Looper is null.
+    private fun postOnMain(block: () -> Unit) {
+        val looper = Looper.getMainLooper()
+        if (looper != null) {
+            if (Looper.myLooper() == looper) {
+                block()
+            } else {
+                Handler(looper).post(block)
+            }
+        }
+    }
 
     override fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam) {
+        XposedBridge.log("$TAG: handleLoadPackage -> ${lpparam.packageName} (process=${lpparam.processName})")
         when (lpparam.packageName) {
             SELF_PKG -> hookSelfStatus(lpparam)
-            SYSUI_PKG -> hookSystemUi(lpparam)
+            SYSUI_PKG -> {
+                if (lpparam.processName == SYSUI_PKG) {
+                    hookSystemUi(lpparam)
+                }
+            }
         }
     }
 
@@ -56,6 +85,7 @@ class VolumeHookEntry : IXposedHookLoadPackage {
                 "isModuleActive",
                 XC_MethodReplacement.returnConstant(true)
             )
+            XposedBridge.log("$TAG: Self status hook active")
         }.onFailure {
             XposedBridge.log("$TAG: failed to hook self status: ${it.message}")
         }
@@ -67,7 +97,84 @@ class VolumeHookEntry : IXposedHookLoadPackage {
             return
         }
 
-        val hooked = mutableListOf<String>()
+        val attached = mutableListOf<String>()
+
+        // Strategy 1: Hook Dialog.show() and intercept Samsung's VolumePanelWindow / VolumePanelExpandWindow.
+        // Works across One UI 8 / 9 / 9.5 regardless of internal obfuscated method names.
+        runCatching {
+            XposedHelpers.findAndHookMethod(
+                Dialog::class.java,
+                "show",
+                object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        val dialog = param.thisObject as? Dialog ?: return
+                        val window = dialog.window ?: return
+                        val title = window.attributes?.title?.toString() ?: return
+                        if (title !in VOLUME_WINDOW_TITLES && !title.contains("VolumePanel", ignoreCase = true)) {
+                            return
+                        }
+
+                        val config = readLiveConfig()
+                        if (!config.enabled || CrashGuard.isTripped()) return
+
+                        XposedBridge.log("$TAG: Intercepted Samsung dialog '$title'")
+                        runCatching {
+                            showGlassPanel(dialog.context, config)
+                            // Suppress stock Samsung volume dialog cleanly
+                            param.result = null
+                        }.onFailure { err ->
+                            CrashGuard.recordCrash()
+                            XposedBridge.log("$TAG: Dialog intercept fault: ${err.message}")
+                        }
+                    }
+                }
+            )
+            attached.add("Dialog.show(VolumePanelWindow)")
+        }.onFailure {
+            XposedBridge.log("$TAG: Dialog.show hook failed: ${it.message}")
+        }
+
+        // Strategy 2: Also hook WindowManagerGlobal.addView() for One UI builds that attach
+        // VolumePanelWindow directly without Dialog.show().
+        runCatching {
+            val wmgClass = XposedHelpers.findClass("android.view.WindowManagerGlobal", lpparam.classLoader)
+            XposedBridge.hookAllMethods(wmgClass, "addView", object : XC_MethodHook() {
+                override fun beforeHookedMethod(param: MethodHookParam) {
+                    val view = param.args.getOrNull(0) as? View ?: return
+                    val attrs = param.args.getOrNull(1) as? WindowManager.LayoutParams ?: return
+                    val title = attrs.title?.toString() ?: return
+                    if (view === activePanelView) return
+                    if (title !in VOLUME_WINDOW_TITLES && !title.contains("VolumePanel", ignoreCase = true)) {
+                        return
+                    }
+
+                    val config = readLiveConfig()
+                    if (!config.enabled || CrashGuard.isTripped()) return
+
+                    XposedBridge.log("$TAG: Intercepted WindowManagerGlobal.addView '$title'")
+                    runCatching {
+                        showGlassPanel(view.context, config)
+                        // Hide stock view visually & stop touches instead of cancelling addView
+                        // (cancelling addView can throw IllegalArgumentException on later removeView)
+                        view.visibility = View.GONE
+                        view.alpha = 0f
+                        attrs.width = 0
+                        attrs.height = 0
+                        attrs.flags = attrs.flags or
+                            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                    }.onFailure { err ->
+                        CrashGuard.recordCrash()
+                        XposedBridge.log("$TAG: addView intercept fault: ${err.message}")
+                    }
+                }
+            })
+            attached.add("WindowManagerGlobal.addView")
+        }.onFailure {
+            XposedBridge.log("$TAG: WindowManagerGlobal.addView hook failed: ${it.message}")
+        }
+
+        // Strategy 3: Classic VolumeDialogImpl.showH fallback
         for (className in VOLUME_DIALOG_CANDIDATES) {
             val clazz = runCatching {
                 XposedHelpers.findClass(className, lpparam.classLoader)
@@ -92,15 +199,18 @@ class VolumeHookEntry : IXposedHookLoadPackage {
             }.getOrNull()
 
             if (!showHooks.isNullOrEmpty()) {
-                hooked.add(className)
+                attached.add("$className.showH")
             }
         }
 
-        XposedBridge.log("$TAG: SystemUI hooks attached -> ${hooked.ifEmpty { listOf("none-matched-yet") }}")
+        XposedBridge.log("$TAG: SystemUI hooks attached -> $attached")
     }
 
     private fun readLiveConfig(): VolumeConfig {
         return runCatching {
+            val prefs = prefsCache ?: XSharedPreferences(SELF_PKG, VolumeConfig.PREFS_NAME).also {
+                prefsCache = it
+            }
             prefs.reload()
             VolumeConfig.loadFrom(prefs)
         }.getOrDefault(VolumeConfig())
@@ -117,14 +227,15 @@ class VolumeHookEntry : IXposedHookLoadPackage {
     }
 
     private fun showGlassPanel(context: Context, config: VolumeConfig) {
-        mainHandler.post {
-            val wm = windowManager ?: (context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).also {
+        postOnMain {
+            val appCtx = context.applicationContext ?: context
+            val wm = windowManager ?: (appCtx.getSystemService(Context.WINDOW_SERVICE) as WindowManager).also {
                 windowManager = it
             }
-            val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-            val notifManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val audio = appCtx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            val notifManager = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
-            val panel = activePanelView ?: GlassVolumePanelView(context).also { view ->
+            val panel = activePanelView ?: GlassVolumePanelView(appCtx).also { view ->
                 activePanelView = view
                 view.onStreamVolumeChange = { stream, level ->
                     runCatching { audio.setStreamVolume(stream, level, 0) }
@@ -164,21 +275,22 @@ class VolumeHookEntry : IXposedHookLoadPackage {
             )
             panel.setRingerMode(audio.ringerMode)
             panel.setDndEnabled(notifManager.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL)
-            panel.setActiveApps(discoverActiveApps(context, audio))
+            panel.setActiveApps(discoverActiveApps(appCtx, audio))
 
-            val density = context.resources.displayMetrics.density
-            val screenH = context.resources.displayMetrics.heightPixels
+            val density = appCtx.resources.displayMetrics.density
+            val screenH = appCtx.resources.displayMetrics.heightPixels
             val gravityH = if (config.side == PanelSide.RIGHT) Gravity.END else Gravity.START
             val params = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.WRAP_CONTENT,
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                TYPE_VOLUME_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                     WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                     WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
                     WindowManager.LayoutParams.FLAG_BLUR_BEHIND,
                 PixelFormat.TRANSLUCENT
             ).apply {
+                title = "GlassVolumeOverlay"
                 gravity = gravityH or Gravity.TOP
                 x = (10 * density).toInt()
                 y = ((config.verticalPositionPercent / 100f) * screenH - (130 * density)).toInt()
@@ -187,8 +299,23 @@ class VolumeHookEntry : IXposedHookLoadPackage {
             }
 
             if (panel.windowToken == null) {
-                runCatching { wm.addView(panel, params) }
-                panel.animateIn()
+                val added = runCatching {
+                    wm.addView(panel, params)
+                    true
+                }.getOrElse { firstErr ->
+                    XposedBridge.log("$TAG: TYPE_VOLUME_OVERLAY add failed (${firstErr.message}), trying TYPE_APPLICATION_OVERLAY")
+                    params.type = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                    runCatching {
+                        wm.addView(panel, params)
+                        true
+                    }.getOrElse { secondErr ->
+                        XposedBridge.log("$TAG: addView fallback failed: ${secondErr.message}")
+                        false
+                    }
+                }
+                if (added) {
+                    panel.animateIn()
+                }
             } else {
                 runCatching { wm.updateViewLayout(panel, params) }
                 panel.scheduleDismiss()

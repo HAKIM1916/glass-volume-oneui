@@ -240,19 +240,19 @@ class SpringVolumePill @JvmOverloads constructor(
     }
 
     fun playEntrancePulse() {
-        scaleX = 0.90f
-        scaleY = 0.86f
-        alpha = 0f
+        scaleX = 0.92f
+        scaleY = 0.90f
+        alpha = 0.35f
         animate()
             .scaleX(1f)
             .scaleY(1f)
             .alpha(1f)
-            .setDuration(240)
+            .setDuration(360)
             .start()
         val target = currentLevel.toFloat() / maxLevel.toFloat()
         if (target > 0.02f) {
-            exciteWave(0.95f)
-            spawnSparkles(count = 7)
+            exciteWave(0.85f)
+            spawnSparkles(count = 6)
             progressSpring.cancel()
             visualProgress = (target - 0.08f).coerceAtLeast(0f)
             progressSpring.animateToFinalPosition(target)

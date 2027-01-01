@@ -537,8 +537,9 @@ class GlassVolumePanelView @JvmOverloads constructor(
         updateModeVisibility(animate = false)
     }
 
-    private val expandInterpolator = PathInterpolator(0.20f, 1.0f, 0.30f, 1.0f)
-    private val collapseInterpolator = PathInterpolator(0.40f, 0.0f, 0.20f, 1.0f)
+    // Balanced easing so expansion visibly glides open instead of jumping 90% in the first 100ms
+    private val expandInterpolator = PathInterpolator(0.25f, 0.72f, 0.22f, 1.0f)
+    private val collapseInterpolator = PathInterpolator(0.38f, 0.0f, 0.22f, 1.0f)
 
     private fun updateModeVisibility(animate: Boolean) {
         val showView: View = if (isExpanded) cardContainer else compactColumn
@@ -570,18 +571,21 @@ class GlassVolumePanelView @JvmOverloads constructor(
             return
         }
 
-        val expandDuration = 420L
-        val collapseDuration = 320L
-        val outDuration = if (isExpanded) 190L else 170L
+        val expandDuration = 620L
+        val collapseDuration = 420L
+        val outDuration = if (isExpanded) 240L else 220L
         val inDuration = if (isExpanded) expandDuration else collapseDuration
         val easing = if (isExpanded) expandInterpolator else collapseInterpolator
 
-        // Smoothly glide and fade out the outgoing view instead of snapping it to GONE in 0ms
+        // Smoothly glide and fade out the outgoing view
+        hideView.pivotX = if (config.side == PanelSide.RIGHT) hideView.width.toFloat() else 0f
+        hideView.pivotY = hideView.height * 0.5f
         hideView.animate()
+            .withLayer()
             .alpha(0f)
-            .scaleX(if (isExpanded) 0.88f else 0.82f)
-            .scaleY(if (isExpanded) 0.94f else 0.92f)
-            .translationX(dir * dp(if (isExpanded) 8 else 20))
+            .scaleX(if (isExpanded) 0.85f else 0.72f)
+            .scaleY(if (isExpanded) 0.94f else 0.90f)
+            .translationX(dir * dp(if (isExpanded) 10 else 28))
             .setDuration(outDuration)
             .setInterpolator(collapseInterpolator)
             .withEndAction {
@@ -593,29 +597,39 @@ class GlassVolumePanelView @JvmOverloads constructor(
             }
             .start()
 
-        // Smoothly expand and glide in the incoming view from the screen edge
-        showView.visibility = View.VISIBLE
-        showView.pivotX = if (config.side == PanelSide.RIGHT) showView.width.toFloat().takeIf { it > 0 } ?: 0f else 0f
-        showView.alpha = 0f
-        showView.translationX = dir * dp(if (isExpanded) 28 else 14)
-        showView.scaleX = if (isExpanded) 0.78f else 0.90f
-        showView.scaleY = if (isExpanded) 0.90f else 0.94f
-        showView.animate()
-            .alpha(1f)
-            .translationX(0f)
-            .scaleX(1f)
-            .scaleY(1f)
-            .setStartDelay(if (isExpanded) 45L else 35L)
-            .setDuration(inDuration)
-            .setInterpolator(easing)
-            .start()
+        // Make incoming view INVISIBLE for 1 layout pass so width/height are measured and
+        // pivotX anchors cleanly to the screen edge before starting the GPU-layered animation.
+        showView.visibility = View.INVISIBLE
+        showView.post {
+            val targetW = showView.width.toFloat().takeIf { it > 0f }
+                ?: showView.measuredWidth.toFloat()
+            val targetH = showView.height.toFloat().takeIf { it > 0f }
+                ?: showView.measuredHeight.toFloat()
+            showView.pivotX = if (config.side == PanelSide.RIGHT) targetW else 0f
+            showView.pivotY = targetH * 0.5f
+            showView.alpha = 0f
+            showView.translationX = dir * dp(if (isExpanded) 32 else 18)
+            showView.scaleX = if (isExpanded) 0.58f else 0.88f
+            showView.scaleY = if (isExpanded) 0.86f else 0.94f
+            showView.visibility = View.VISIBLE
+            showView.animate()
+                .withLayer()
+                .alpha(1f)
+                .translationX(0f)
+                .scaleX(1f)
+                .scaleY(1f)
+                .setStartDelay(if (isExpanded) 30L else 20L)
+                .setDuration(inDuration)
+                .setInterpolator(easing)
+                .start()
 
-        if (isExpanded) {
-            listOf(mediaPill, ringPill, notifPill, alarmPill).forEachIndexed { i, pill ->
-                pill.postDelayed({ pill.playEntrancePulse() }, (90 + i * 48).toLong())
+            if (isExpanded) {
+                listOf(mediaPill, ringPill, notifPill, alarmPill).forEachIndexed { i, pill ->
+                    pill.postDelayed({ pill.playEntrancePulse() }, (80 + i * 60).toLong())
+                }
+            } else {
+                compactPill.postDelayed({ compactPill.playEntrancePulse() }, 60L)
             }
-        } else {
-            compactPill.postDelayed({ compactPill.playEntrancePulse() }, 70L)
         }
     }
 

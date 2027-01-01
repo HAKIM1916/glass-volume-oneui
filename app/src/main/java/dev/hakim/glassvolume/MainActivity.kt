@@ -188,7 +188,7 @@ class MainActivity : AppCompatActivity() {
                     previewGravity
                 )
             )
-            addView(stage, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(392)))
+            addView(stage, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(412)))
 
             val btnRow = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL

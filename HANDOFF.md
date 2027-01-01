@@ -3,9 +3,20 @@
 ## Current State
 - Standalone Android + LSPosed module (`dev.hakim.glassvolume`) written from scratch in Kotlin.
 - Targets Samsung Galaxy S23 (`SM-S911B`), One UI 9 (Android 17), temporary root + LSPosed (`com.android.systemui` scope).
-- Current version: **`v1.2.1` (`versionCode = 122`)**, built and published automatically via GitHub Actions (`.github/workflows/build.yml`).
+- Current version: **`v1.2.2` (`versionCode = 123`)**, built and published automatically via GitHub Actions (`.github/workflows/build.yml`).
 
 ## Completed
+- **v1.2.2:**
+  - Fixed expand/collapse animation cutting, double-outline overlap, and empty hollow shell (`GlassVolumePanelView.kt`):
+    - On expand: `compactColumn` cross-fades out swiftly (`75ms`, GPU-layered) while `GlassOuterCard` fades in smoothly (`85ms`) and expanded pills begin entering immediately (`baseDelayMs = 10ms`) inside the clipped card so there is no slicing overlap or empty frame.
+    - On collapse: expanded pills retract and fade over `82%` of the card collapse duration (`230ms`) instead of vanishing early (`90ms`), eliminating the hollow empty outline before `compactColumn` cross-fades back in.
+    - Cached `LinearGradient` shaders via `android.graphics.Matrix` inside `GlassOuterCard` to eliminate per-frame shader/array allocations during the morph.
+  - Fixed capsule top/bottom clipping when dragging volume to max/min elastic overscroll (`GlassVolumePanelView.kt`, `SpringVolumePill.kt`, `MainActivity.kt`):
+    - Increased vertical padding on `compactColumn` (`4dp` → `18dp`) and `cardContainer` (`14dp` → `18dp`) so `WindowManager` and `GlassOuterCard.dispatchDraw()` never slice the stretched capsule caps.
+    - Tuned `applyElasticTransform()` overshoot (`scaleY +0.055`, `translationY 6dp`) so max displacement (`~10.3dp`) stays comfortably inside the `18dp` padding.
+    - Bumped live preview stage height in `MainActivity.kt` (`392dp` → `412dp`).
+  - Fixed glass volume panel popping up when adjusting volume from Control Center / Quick Panel (`VolumeHookEntry.kt`):
+    - `ACTION_VOLUME_CHANGED` lacks `FLAG_SHOW_UI`, so it now only updates levels silently when the panel is already visible instead of calling `showGlassPanel()`. Hardware key presses continue to open the panel via `IVolumeController.volumeChanged` / `onVolumeChangedW` (`FLAG_SHOW_UI`) and `Dialog.show` / `WMG.addView`.
 - **v1.2.1:**
   - Removed the 5-style expand/collapse animation picker added in `v1.2.0`.
   - Replaced expand/collapse with a single, clean, unified edge-anchored animation focused strictly on expanding/collapsing (leaving `v1.1.10`'s staggered cascade appear/dismiss animation untouched):

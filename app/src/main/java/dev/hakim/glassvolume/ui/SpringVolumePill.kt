@@ -342,9 +342,9 @@ class SpringVolumePill @JvmOverloads constructor(
             return
         }
         val mag = abs(stretchY)
-        scaleY = 1f + mag * 0.065f
-        scaleX = 1f - mag * 0.032f
-        translationY = -stretchY * dp(8f)
+        scaleY = 1f + mag * 0.055f
+        scaleX = 1f - mag * 0.028f
+        translationY = -stretchY * dp(6f)
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {

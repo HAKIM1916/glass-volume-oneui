@@ -470,13 +470,24 @@ class VolumeHookEntry : IXposedHookLoadPackage {
                         val level = intent.getIntExtra(EXTRA_VOLUME_STREAM_VALUE, -1)
                         val stream = normalizeStreamType(rawStream) ?: return
                         lastActiveStream = stream
-                        // Ignore echo broadcasts triggered by user dragging inside our panel
-                        val panel = activePanelView
+                        // Ignore echo broadcasts triggered by user dragging inside our panel,
+                        // and NEVER open the panel from ACTION_VOLUME_CHANGED because it lacks
+                        // FLAG_SHOW_UI (fires on Control Center / Quick Panel slider & silent app changes).
+                        val panel = activePanelView ?: return
+                        val isVisible = panel.parent != null || panel.windowToken != null
+                        if (!isVisible) return
                         val recentlyDragged = (System.currentTimeMillis() - lastUserSliderWriteMs) < 350L
-                        if (panel != null && (panel.isUserInteracting() || recentlyDragged)) {
-                            return
+                        if (panel.isUserInteracting() || recentlyDragged) return
+                        if (level >= 0) {
+                            val looper = Looper.getMainLooper() ?: return
+                            if (Looper.myLooper() == looper) {
+                                panel.updateSingleStreamLevel(stream, level, animate = true)
+                            } else {
+                                Handler(looper).post {
+                                    panel.updateSingleStreamLevel(stream, level, animate = true)
+                                }
+                            }
                         }
-                        showGlassPanel(appCtx, config, stream, if (level >= 0) level else null)
                     }
                     AudioManager.RINGER_MODE_CHANGED_ACTION -> {
                         val audio = appCtx.getSystemService(Context.AUDIO_SERVICE) as AudioManager

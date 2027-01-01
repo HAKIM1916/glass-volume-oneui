@@ -2,6 +2,7 @@ package dev.hakim.glassvolume.ui
 
 import android.animation.AnimatorSet
 import android.animation.ObjectAnimator
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
@@ -13,7 +14,6 @@ import android.graphics.Shader
 import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
-import android.text.TextUtils
 import android.util.AttributeSet
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
@@ -66,16 +66,19 @@ class GlassVolumePanelView @JvmOverloads constructor(
     var onRequestDismiss: (() -> Unit)? = null
 
     private var isExpanded = false
+    private var isAnimatingOut = false
     private var activeStream = AudioManager.STREAM_MUSIC
     private var ringerMode = AudioManager.RINGER_MODE_NORMAL
     private var dndEnabled = false
-    private var interacting = false
+    private val interactingViews = mutableSetOf<View>()
+    private var morphAnimator: ValueAnimator? = null
+    private var transitionGeneration = 0
 
-    fun isUserInteracting(): Boolean = interacting
+    fun isUserInteracting(): Boolean = interactingViews.isNotEmpty()
 
     private val handler = Handler(Looper.getMainLooper())
     private val dismissRunnable = Runnable {
-        if (!interacting) {
+        if (interactingViews.isEmpty()) {
             animateOut { onRequestDismiss?.invoke() }
         }
     }
@@ -153,13 +156,16 @@ class GlassVolumePanelView @JvmOverloads constructor(
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_OUTSIDE) {
-            if (!interacting) {
+            if (interactingViews.isEmpty()) {
                 animateOut { onRequestDismiss?.invoke() }
             }
             return true
         }
         return super.onTouchEvent(event)
     }
+
+    private fun edgeGravity(): Int =
+        (if (config.side == PanelSide.RIGHT) Gravity.END else Gravity.START) or Gravity.CENTER_VERTICAL
 
     private fun buildCompactLayout() {
         compactColumn.orientation = LinearLayout.VERTICAL
@@ -189,7 +195,7 @@ class GlassVolumePanelView @JvmOverloads constructor(
 
         addView(
             compactColumn,
-            LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER)
+            LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, edgeGravity())
         )
     }
 
@@ -198,7 +204,7 @@ class GlassVolumePanelView @JvmOverloads constructor(
         cardContainer.gravity = Gravity.CENTER_HORIZONTAL
         cardContainer.clipChildren = false
         cardContainer.clipToPadding = false
-        cardContainer.setPadding(dp(14), dp(14), dp(14), dp(12))
+        cardContainer.setPadding(dp(14), dp(14), dp(14), dp(14))
 
         slidersRow.orientation = LinearLayout.HORIZONTAL
         slidersRow.gravity = Gravity.CENTER
@@ -206,38 +212,23 @@ class GlassVolumePanelView @JvmOverloads constructor(
         slidersRow.clipToPadding = false
 
         val isAr = Locale.getDefault().language.equals("ar", ignoreCase = true)
-        val columns = listOf(
+        val pillDescriptions = listOf(
             mediaPill to if (isAr) "الوسائط" else "Media",
             ringPill to if (isAr) "الرنين" else "Ring",
-            notifPill to if (isAr) "التنبيهات" else "Notif.",
+            notifPill to if (isAr) "التنبيهات" else "Notifications",
             alarmPill to if (isAr) "المنبه" else "Alarm"
         )
 
-        columns.forEach { (pill, labelText) ->
-            val col = LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER_HORIZONTAL
-                clipChildren = false
-                clipToPadding = false
-            }
-            col.addView(
+        // Icon-only liquid glass capsules (labels under pills intentionally removed for clean look)
+        pillDescriptions.forEach { (pill, desc) ->
+            pill.contentDescription = desc
+            slidersRow.addView(
                 pill,
-                LinearLayout.LayoutParams(dp(54), dp(196)).apply {
+                LinearLayout.LayoutParams(dp(54), dp(200)).apply {
                     marginStart = dp(4)
                     marginEnd = dp(4)
                 }
             )
-            col.addView(TextView(context).apply {
-                text = labelText
-                textSize = 12f
-                setTextColor(Color.argb(242, 255, 255, 255))
-                gravity = Gravity.CENTER
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-                setPadding(dp(2), dp(8), dp(2), 0)
-            }, LinearLayout.LayoutParams(dp(62), LayoutParams.WRAP_CONTENT))
-
-            slidersRow.addView(col)
         }
 
         cardContainer.addView(slidersRow)
@@ -276,8 +267,18 @@ class GlassVolumePanelView @JvmOverloads constructor(
 
         addView(
             cardContainer,
-            LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER)
+            LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, edgeGravity())
         )
+    }
+
+    private fun setViewInteracting(view: View, active: Boolean) {
+        if (active) {
+            interactingViews.add(view)
+            cancelDismiss()
+        } else {
+            interactingViews.remove(view)
+            if (interactingViews.isEmpty()) scheduleDismiss()
+        }
     }
 
     private fun bindListeners() {
@@ -290,8 +291,7 @@ class GlassVolumePanelView @JvmOverloads constructor(
             }
         }
         compactPill.onInteractionChanged = { active ->
-            interacting = active
-            if (active) cancelDismiss() else scheduleDismiss()
+            setViewInteracting(compactPill, active)
         }
 
         val pills = listOf(
@@ -312,8 +312,7 @@ class GlassVolumePanelView @JvmOverloads constructor(
                 }
             }
             pill.onInteractionChanged = { active ->
-                interacting = active
-                if (active) cancelDismiss() else scheduleDismiss()
+                setViewInteracting(pill, active)
             }
         }
 
@@ -356,8 +355,27 @@ class GlassVolumePanelView @JvmOverloads constructor(
 
     fun applyConfig() {
         val c = config
+        val g = edgeGravity()
+        (compactColumn.layoutParams as? LayoutParams)?.let { lp ->
+            if (lp.gravity != g) {
+                lp.gravity = g
+                compactColumn.layoutParams = lp
+            }
+        }
+        (cardContainer.layoutParams as? LayoutParams)?.let { lp ->
+            if (lp.gravity != g) {
+                lp.gravity = g
+                cardContainer.layoutParams = lp
+            }
+        }
+
         cardContainer.opacityPercent = c.opacityPercent
+        cardContainer.anchorRight = (c.side == PanelSide.RIGHT)
         cardContainer.invalidate()
+
+        val showApps = isExpanded && appPills.isNotEmpty() && c.perAppVolume
+        appsHeader.visibility = if (showApps) View.VISIBLE else View.GONE
+        appsRow.visibility = if (showApps) View.VISIBLE else View.GONE
 
         listOf(slideSpring, scaleXSpring, scaleYSpring).forEach { springAnim ->
             springAnim.spring?.apply {
@@ -383,7 +401,7 @@ class GlassVolumePanelView @JvmOverloads constructor(
         }
     }
 
-    fun setActiveStream(streamType: Int) {
+    fun setActiveStream(streamType: Int, animate: Boolean = true) {
         activeStream = when (streamType) {
             AudioManager.STREAM_RING,
             AudioManager.STREAM_NOTIFICATION,
@@ -391,7 +409,7 @@ class GlassVolumePanelView @JvmOverloads constructor(
             AudioManager.STREAM_MUSIC -> streamType
             else -> AudioManager.STREAM_MUSIC
         }
-        syncCompactFromActiveStream(animate = true)
+        syncCompactFromActiveStream(animate = animate)
     }
 
     fun updateSingleStreamLevel(streamType: Int, level: Int, maxLevel: Int? = null, animate: Boolean = true) {
@@ -418,7 +436,8 @@ class GlassVolumePanelView @JvmOverloads constructor(
         media: Int, mediaMax: Int,
         ring: Int, ringMax: Int,
         notif: Int, notifMax: Int,
-        alarm: Int, alarmMax: Int
+        alarm: Int, alarmMax: Int,
+        animate: Boolean = true
     ) {
         streamLevels[AudioManager.STREAM_MUSIC] = media
         streamMaxes[AudioManager.STREAM_MUSIC] = mediaMax
@@ -430,15 +449,15 @@ class GlassVolumePanelView @JvmOverloads constructor(
         streamMaxes[AudioManager.STREAM_ALARM] = alarmMax
 
         mediaPill.maxLevel = mediaMax
-        mediaPill.setLevel(media, animate = true)
+        mediaPill.setLevel(media, animate = animate)
         ringPill.maxLevel = ringMax
-        ringPill.setLevel(ring, animate = true)
+        ringPill.setLevel(ring, animate = animate)
         notifPill.maxLevel = notifMax
-        notifPill.setLevel(notif, animate = true)
+        notifPill.setLevel(notif, animate = animate)
         alarmPill.maxLevel = alarmMax
-        alarmPill.setLevel(alarm, animate = true)
+        alarmPill.setLevel(alarm, animate = animate)
 
-        syncCompactFromActiveStream(animate = true)
+        syncCompactFromActiveStream(animate = animate)
     }
 
     private fun syncCompactFromActiveStream(animate: Boolean) {
@@ -505,8 +524,7 @@ class GlassVolumePanelView @JvmOverloads constructor(
                     }
                 }
                 onInteractionChanged = { active ->
-                    interacting = active
-                    if (active) cancelDismiss() else scheduleDismiss()
+                    setViewInteracting(this, active)
                 }
             }
             appsRow.addView(
@@ -518,10 +536,9 @@ class GlassVolumePanelView @JvmOverloads constructor(
             )
             appPills.add(pill)
         }
-        if (isExpanded && appPills.isNotEmpty() && config.perAppVolume) {
-            appsHeader.visibility = View.VISIBLE
-            appsRow.visibility = View.VISIBLE
-        }
+        val showApps = isExpanded && appPills.isNotEmpty() && config.perAppVolume
+        appsHeader.visibility = if (showApps) View.VISIBLE else View.GONE
+        appsRow.visibility = if (showApps) View.VISIBLE else View.GONE
     }
 
     fun toggleExpanded(forceExpanded: Boolean? = null) {
@@ -533,139 +550,364 @@ class GlassVolumePanelView @JvmOverloads constructor(
     }
 
     fun resetToCompact() {
+        transitionGeneration++
         isExpanded = false
+        isAnimatingOut = false
+        interactingViews.clear()
         updateModeVisibility(animate = false)
     }
 
-    // Balanced easing so expansion visibly glides open instead of jumping 90% in the first 100ms
-    private val expandInterpolator = PathInterpolator(0.25f, 0.72f, 0.22f, 1.0f)
-    private val collapseInterpolator = PathInterpolator(0.38f, 0.0f, 0.22f, 1.0f)
+    fun cancelPanelAnimations() {
+        transitionGeneration++
+        cancelDismiss()
+        morphAnimator?.cancel()
+        morphAnimator = null
+        animate().cancel()
+        slideSpring.cancel()
+        scaleXSpring.cancel()
+        scaleYSpring.cancel()
+        compactColumn.animate().cancel()
+        cardContainer.animate().cancel()
+        bottomControlsRow.animate().cancel()
+        appsHeader.animate().cancel()
+        appsRow.animate().cancel()
+        listOf(mediaPill, ringPill, notifPill, alarmPill, compactPill).forEach { it.animate().cancel() }
+        appPills.forEach { it.animate().cancel() }
+    }
+
+    override fun onDetachedFromWindow() {
+        cancelPanelAnimations()
+        interactingViews.clear()
+        super.onDetachedFromWindow()
+    }
+
+    // Silky ease-out curves: gradual organic launch, unhurried floating settle (no early jump)
+    private val morphExpandInterpolator = PathInterpolator(0.22f, 0.0f, 0.06f, 1.0f)
+    private val morphCollapseInterpolator = PathInterpolator(0.32f, 0.0f, 0.14f, 1.0f)
+    private val itemEntranceInterpolator = PathInterpolator(0.18f, 0.86f, 0.24f, 1.0f)
+
+    private fun resetChildTransforms() {
+        val all = listOf(mediaPill, ringPill, notifPill, alarmPill, bottomControlsRow, appsHeader, appsRow) + appPills
+        all.forEach { v ->
+            v.animate().cancel()
+            v.alpha = 1f
+            v.translationX = 0f
+            v.scaleX = 1f
+            v.scaleY = 1f
+        }
+    }
 
     private fun updateModeVisibility(animate: Boolean) {
-        val showView: View = if (isExpanded) cardContainer else compactColumn
-        val hideView: View = if (isExpanded) compactColumn else cardContainer
+        val gen = ++transitionGeneration
+        morphAnimator?.cancel()
+        morphAnimator = null
+        compactColumn.animate().cancel()
+        cardContainer.animate().cancel()
+        bottomControlsRow.animate().cancel()
+        appsHeader.animate().cancel()
+        appsRow.animate().cancel()
+        listOf(mediaPill, ringPill, notifPill, alarmPill, compactPill).forEach { it.animate().cancel() }
+        appPills.forEach { it.animate().cancel() }
+
         val dir = if (config.side == PanelSide.RIGHT) 1f else -1f
+        val showApps = isExpanded && appPills.isNotEmpty() && config.perAppVolume
+        appsHeader.visibility = if (showApps) View.VISIBLE else View.GONE
+        appsRow.visibility = if (showApps) View.VISIBLE else View.GONE
 
-        showView.animate().cancel()
-        hideView.animate().cancel()
-
-        if (isExpanded && appPills.isNotEmpty() && config.perAppVolume) {
-            appsHeader.visibility = View.VISIBLE
-            appsRow.visibility = View.VISIBLE
-        } else {
-            appsHeader.visibility = View.GONE
-            appsRow.visibility = View.GONE
-        }
+        cardContainer.anchorRight = (config.side == PanelSide.RIGHT)
 
         if (!animate) {
-            hideView.visibility = View.GONE
-            hideView.alpha = 1f
-            hideView.translationX = 0f
-            hideView.scaleX = 1f
-            hideView.scaleY = 1f
-            showView.visibility = View.VISIBLE
-            showView.alpha = 1f
-            showView.translationX = 0f
-            showView.scaleX = 1f
-            showView.scaleY = 1f
+            compactColumn.alpha = 1f
+            compactColumn.translationX = 0f
+            compactColumn.scaleX = 1f
+            compactColumn.scaleY = 1f
+            compactColumn.visibility = if (isExpanded) View.GONE else View.VISIBLE
+
+            cardContainer.alpha = 1f
+            cardContainer.translationX = 0f
+            cardContainer.scaleX = 1f
+            cardContainer.scaleY = 1f
+            cardContainer.morphFraction = 1f
+            cardContainer.visibility = if (isExpanded) View.VISIBLE else View.GONE
+            resetChildTransforms()
             return
         }
 
-        val expandDuration = 620L
-        val collapseDuration = 420L
-        val outDuration = if (isExpanded) 240L else 220L
-        val inDuration = if (isExpanded) expandDuration else collapseDuration
-        val easing = if (isExpanded) expandInterpolator else collapseInterpolator
+        val orderedPills = if (config.side == PanelSide.RIGHT) {
+            listOf(alarmPill, notifPill, ringPill, mediaPill)
+        } else {
+            listOf(mediaPill, ringPill, notifPill, alarmPill)
+        }
 
-        // Smoothly glide and fade out the outgoing view
-        hideView.pivotX = if (config.side == PanelSide.RIGHT) hideView.width.toFloat() else 0f
-        hideView.pivotY = hideView.height * 0.5f
-        hideView.animate()
-            .withLayer()
-            .alpha(0f)
-            .scaleX(if (isExpanded) 0.85f else 0.72f)
-            .scaleY(if (isExpanded) 0.94f else 0.90f)
-            .translationX(dir * dp(if (isExpanded) 10 else 28))
-            .setDuration(outDuration)
-            .setInterpolator(collapseInterpolator)
-            .withEndAction {
-                hideView.visibility = View.GONE
-                hideView.alpha = 1f
-                hideView.translationX = 0f
-                hideView.scaleX = 1f
-                hideView.scaleY = 1f
-            }
-            .start()
+        if (isExpanded) {
+            val fromW = compactColumn.width.toFloat().takeIf { it > 0f } ?: dp(62).toFloat()
 
-        // Make incoming view INVISIBLE for 1 layout pass so width/height are measured and
-        // pivotX anchors cleanly to the screen edge before starting the GPU-layered animation.
-        showView.visibility = View.INVISIBLE
-        showView.post {
-            val targetW = showView.width.toFloat().takeIf { it > 0f }
-                ?: showView.measuredWidth.toFloat()
-            val targetH = showView.height.toFloat().takeIf { it > 0f }
-                ?: showView.measuredHeight.toFloat()
-            showView.pivotX = if (config.side == PanelSide.RIGHT) targetW else 0f
-            showView.pivotY = targetH * 0.5f
-            showView.alpha = 0f
-            showView.translationX = dir * dp(if (isExpanded) 32 else 18)
-            showView.scaleX = if (isExpanded) 0.58f else 0.88f
-            showView.scaleY = if (isExpanded) 0.86f else 0.94f
-            showView.visibility = View.VISIBLE
-            showView.animate()
-                .withLayer()
-                .alpha(1f)
-                .translationX(0f)
-                .scaleX(1f)
-                .scaleY(1f)
-                .setStartDelay(if (isExpanded) 30L else 20L)
-                .setDuration(inDuration)
-                .setInterpolator(easing)
+            // Smoothly tuck & fade compact column into the anchored edge
+            compactColumn.pivotX = if (config.side == PanelSide.RIGHT) compactColumn.width.toFloat() else 0f
+            compactColumn.pivotY = compactColumn.height * 0.5f
+            compactColumn.animate()
+                .alpha(0f)
+                .scaleX(0.90f)
+                .scaleY(0.94f)
+                .translationX(dir * dp(12))
+                .setDuration(210L)
+                .setInterpolator(morphCollapseInterpolator)
+                .withEndAction {
+                    if (gen != transitionGeneration) return@withEndAction
+                    compactColumn.visibility = View.GONE
+                    compactColumn.alpha = 1f
+                    compactColumn.translationX = 0f
+                    compactColumn.scaleX = 1f
+                    compactColumn.scaleY = 1f
+                }
                 .start()
 
-            if (isExpanded) {
-                listOf(mediaPill, ringPill, notifPill, alarmPill).forEachIndexed { i, pill ->
-                    pill.postDelayed({ pill.playEntrancePulse() }, (80 + i * 60).toLong())
+            // Prepare cardContainer as INVISIBLE for 1 layout pass so width/height are exact
+            cardContainer.morphFromWidthPx = fromW
+            cardContainer.morphFraction = 0f
+            cardContainer.alpha = 1f
+            cardContainer.translationX = 0f
+            cardContainer.scaleX = 1f
+            cardContainer.scaleY = 1f
+            cardContainer.visibility = View.INVISIBLE
+
+            // Stage inner items hidden before revealing so nothing flashes on frame 0
+            orderedPills.forEach { pill ->
+                pill.alpha = 0f
+                pill.translationX = dir * dp(20)
+                pill.scaleX = 0.86f
+                pill.scaleY = 0.88f
+            }
+            bottomControlsRow.alpha = 0f
+            bottomControlsRow.translationX = dir * dp(16)
+            bottomControlsRow.scaleX = 0.90f
+            bottomControlsRow.scaleY = 0.90f
+            if (showApps) {
+                appsHeader.alpha = 0f
+                appsRow.alpha = 0f
+                appsRow.translationX = dir * dp(14)
+            }
+
+            cardContainer.post {
+                if (gen != transitionGeneration || !isExpanded) return@post
+                cardContainer.visibility = View.VISIBLE
+
+                // Animate the unbroken rounded glass card morphing smoothly out from the screen edge
+                morphAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+                    duration = 680L
+                    interpolator = morphExpandInterpolator
+                    addUpdateListener { va ->
+                        if (gen != transitionGeneration) return@addUpdateListener
+                        cardContainer.morphFraction = va.animatedValue as Float
+                    }
+                    start()
                 }
-            } else {
-                compactPill.postDelayed({ compactPill.playEntrancePulse() }, 60L)
+
+                // Stagger the 4 liquid capsules smoothly outward from the screen edge (no flicker)
+                orderedPills.forEachIndexed { i, pill ->
+                    val delay = 55L + i * 58L
+                    pill.animate()
+                        .alpha(1f)
+                        .translationX(0f)
+                        .scaleX(1f)
+                        .scaleY(1f)
+                        .setStartDelay(delay)
+                        .setDuration(460L)
+                        .setInterpolator(itemEntranceInterpolator)
+                        .start()
+                    pill.postDelayed({
+                        if (gen == transitionGeneration && isExpanded) {
+                            pill.playLiquidRipple()
+                        }
+                    }, delay + 110L)
+                }
+
+                // Gracefully fade in quick action buttons underneath
+                bottomControlsRow.animate()
+                    .alpha(1f)
+                    .translationX(0f)
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setStartDelay(170L)
+                    .setDuration(420L)
+                    .setInterpolator(itemEntranceInterpolator)
+                    .start()
+
+                if (showApps) {
+                    appsHeader.animate()
+                        .alpha(1f)
+                        .setStartDelay(210L)
+                        .setDuration(380L)
+                        .setInterpolator(itemEntranceInterpolator)
+                        .start()
+                    appsRow.animate()
+                        .alpha(1f)
+                        .translationX(0f)
+                        .setStartDelay(230L)
+                        .setDuration(440L)
+                        .setInterpolator(itemEntranceInterpolator)
+                        .start()
+                }
+            }
+        } else {
+            // Smooth collapse morph back into the compact pill edge footprint
+            val targetCompactW = compactColumn.width.toFloat().takeIf { it > 0f } ?: dp(62).toFloat()
+            cardContainer.morphFromWidthPx = targetCompactW
+
+            // Softly tuck pills and controls back toward the edge
+            val reversePills = orderedPills.asReversed()
+            reversePills.forEachIndexed { i, pill ->
+                pill.animate()
+                    .alpha(0f)
+                    .translationX(dir * dp(18))
+                    .scaleX(0.88f)
+                    .scaleY(0.90f)
+                    .setStartDelay(i * 22L)
+                    .setDuration(190L)
+                    .setInterpolator(morphCollapseInterpolator)
+                    .start()
+            }
+            bottomControlsRow.animate()
+                .alpha(0f)
+                .translationX(dir * dp(14))
+                .setDuration(160L)
+                .setInterpolator(morphCollapseInterpolator)
+                .start()
+            if (appsHeader.visibility == View.VISIBLE) {
+                appsHeader.animate().alpha(0f).setDuration(140L).start()
+                appsRow.animate().alpha(0f).translationX(dir * dp(14)).setDuration(150L).start()
+            }
+
+            morphAnimator = ValueAnimator.ofFloat(cardContainer.morphFraction, 0f).apply {
+                duration = 460L
+                interpolator = morphCollapseInterpolator
+                addUpdateListener { va ->
+                    if (gen != transitionGeneration) return@addUpdateListener
+                    cardContainer.morphFraction = va.animatedValue as Float
+                }
+                withEndActionCompat {
+                    if (gen != transitionGeneration) return@withEndActionCompat
+                    cardContainer.visibility = View.GONE
+                    cardContainer.morphFraction = 1f
+                    resetChildTransforms()
+                }
+                start()
+            }
+
+            // Bring compact column gracefully into view as card finishes retracting
+            compactColumn.visibility = View.INVISIBLE
+            compactColumn.post {
+                if (gen != transitionGeneration || isExpanded) return@post
+                compactColumn.pivotX = if (config.side == PanelSide.RIGHT) compactColumn.width.toFloat() else 0f
+                compactColumn.pivotY = compactColumn.height * 0.5f
+                compactColumn.alpha = 0f
+                compactColumn.translationX = dir * dp(12)
+                compactColumn.scaleX = 0.90f
+                compactColumn.scaleY = 0.94f
+                compactColumn.visibility = View.VISIBLE
+                compactColumn.animate()
+                    .alpha(1f)
+                    .translationX(0f)
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setStartDelay(120L)
+                    .setDuration(420L)
+                    .setInterpolator(itemEntranceInterpolator)
+                    .start()
+                compactPill.postDelayed({
+                    if (gen == transitionGeneration && !isExpanded) {
+                        compactPill.playLiquidRipple()
+                    }
+                }, 200L)
             }
         }
+    }
+
+    private fun ValueAnimator.withEndActionCompat(action: () -> Unit) {
+        addListener(object : android.animation.AnimatorListenerAdapter() {
+            private var canceled = false
+            override fun onAnimationCancel(animation: android.animation.Animator) {
+                canceled = true
+            }
+            override fun onAnimationEnd(animation: android.animation.Animator) {
+                if (!canceled) action()
+            }
+        })
+    }
+
+    fun cancelDismissAndShow() {
+        cancelDismiss()
+        if (isAnimatingOut || alpha < 0.98f || translationX != 0f || scaleX < 0.98f) {
+            isAnimatingOut = false
+            animate().cancel()
+            animate()
+                .alpha(1f)
+                .setDuration(140L)
+                .start()
+            slideSpring.animateToFinalPosition(0f)
+            scaleXSpring.animateToFinalPosition(1f)
+            scaleYSpring.animateToFinalPosition(1f)
+        }
+        scheduleDismiss()
     }
 
     fun animateIn() {
         cancelDismiss()
+        isAnimatingOut = false
+        animate().cancel()
+        slideSpring.cancel()
+        scaleXSpring.cancel()
+        scaleYSpring.cancel()
+
         val direction = if (config.side == PanelSide.RIGHT) 1f else -1f
         alpha = 0f
         translationX = direction * dp(110)
         scaleX = 0.90f
         scaleY = 0.92f
 
-        animate().alpha(1f).setDuration(170).start()
+        animate().alpha(1f).setDuration(190L).start()
         slideSpring.animateToFinalPosition(0f)
         scaleXSpring.animateToFinalPosition(1f)
         scaleYSpring.animateToFinalPosition(1f)
 
+        val gen = transitionGeneration
         if (isExpanded) {
             listOf(mediaPill, ringPill, notifPill, alarmPill).forEachIndexed { i, pill ->
-                pill.postDelayed({ pill.playEntrancePulse() }, (i * 32).toLong())
+                pill.postDelayed({
+                    if (gen == transitionGeneration && !isAnimatingOut) {
+                        pill.playLiquidRipple()
+                    }
+                }, (60 + i * 40).toLong())
             }
         } else {
-            compactPill.postDelayed({ compactPill.playEntrancePulse() }, 24L)
+            compactPill.postDelayed({
+                if (gen == transitionGeneration && !isAnimatingOut) {
+                    compactPill.playLiquidRipple()
+                }
+            }, 50L)
         }
         scheduleDismiss()
     }
 
     fun animateOut(onDone: (() -> Unit)? = null) {
         cancelDismiss()
+        isAnimatingOut = true
+        animate().cancel()
+        slideSpring.cancel()
+        scaleXSpring.cancel()
+        scaleYSpring.cancel()
+
         val direction = if (config.side == PanelSide.RIGHT) 1f else -1f
         animate()
             .alpha(0f)
             .translationX(direction * dp(96))
             .scaleX(0.92f)
             .scaleY(0.92f)
-            .setDuration(180)
-            .withEndAction { onDone?.invoke() }
+            .setDuration(200L)
+            .withEndAction {
+                isAnimatingOut = false
+                onDone?.invoke()
+            }
             .start()
     }
 
@@ -826,10 +1068,18 @@ class GlassVolumePanelView @JvmOverloads constructor(
     }
 
     /**
-     * Liquid Glass outer container with bright white top-left/top rim refraction.
+     * Liquid Glass outer container with bright white top-left/top rim refraction
+     * and smooth edge-anchored morphing bounds so the border never clips or jumps.
      */
     private class GlassOuterCard(context: Context) : LinearLayout(context) {
         var opacityPercent: Int = 78
+        var anchorRight: Boolean = true
+        var morphFromWidthPx: Float = 0f
+        var morphFraction: Float = 1f
+            set(value) {
+                field = value.coerceIn(0f, 1f)
+                invalidate()
+            }
 
         private val rect = RectF()
         private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -843,10 +1093,24 @@ class GlassVolumePanelView @JvmOverloads constructor(
         }
 
         override fun onDraw(canvas: Canvas) {
+            val d = resources.displayMetrics.density
             val inset = rimPaint.strokeWidth / 2f + 1f
-            rect.set(inset, inset, width - inset, height - inset)
-            val corner = 34f * resources.displayMetrics.density
-            val alpha = (opacityPercent * 1.95f).toInt().coerceIn(85, 225)
+            val fullW = (width - inset * 2f).coerceAtLeast(1f)
+            val fullH = (height - inset * 2f).coerceAtLeast(1f)
+            val startW = (if (morphFromWidthPx > 0f) morphFromWidthPx else 62f * d)
+                .coerceIn(48f * d, fullW)
+            val curW = startW + (fullW - startW) * morphFraction
+            val curH = fullH * (0.90f + 0.10f * morphFraction)
+            val top = inset + (fullH - curH) * 0.5f
+            val bottom = top + curH
+            val left = if (anchorRight) width - inset - curW else inset
+            val right = if (anchorRight) width - inset else inset + curW
+
+            rect.set(left, top, right, bottom)
+            val corner = (31f * d + 3f * d * morphFraction).coerceAtMost(minOf(curW, curH) * 0.5f)
+            val alphaScale = (morphFraction / 0.35f).coerceIn(0f, 1f)
+            val baseAlpha = (opacityPercent * 1.95f).toInt().coerceIn(85, 225)
+            val alpha = (baseAlpha * alphaScale).toInt()
 
             fillPaint.shader = LinearGradient(
                 0f, rect.top, 0f, rect.bottom,
@@ -863,10 +1127,10 @@ class GlassVolumePanelView @JvmOverloads constructor(
             rimPaint.shader = LinearGradient(
                 rect.left, rect.top, rect.right, rect.bottom,
                 intArrayOf(
-                    Color.argb(235, 255, 255, 255),
-                    Color.argb(120, 255, 255, 255),
-                    Color.argb(72, 255, 255, 255),
-                    Color.argb(185, 255, 255, 255)
+                    Color.argb((235 * alphaScale).toInt(), 255, 255, 255),
+                    Color.argb((120 * alphaScale).toInt(), 255, 255, 255),
+                    Color.argb((72 * alphaScale).toInt(), 255, 255, 255),
+                    Color.argb((185 * alphaScale).toInt(), 255, 255, 255)
                 ),
                 floatArrayOf(0f, 0.32f, 0.68f, 1f),
                 Shader.TileMode.CLAMP

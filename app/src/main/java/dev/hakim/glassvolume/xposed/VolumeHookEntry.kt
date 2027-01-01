@@ -53,6 +53,13 @@ class VolumeHookEntry : IXposedHookLoadPackage {
 
         // WindowManager.LayoutParams.TYPE_VOLUME_OVERLAY (hidden constant)
         private const val TYPE_VOLUME_OVERLAY = 2020
+
+        private val VOLUME_CONTROLLER_CLASSES = listOf(
+            "com.android.systemui.volume.VolumeDialogControllerImpl\$VC"
+        )
+        private val VOLUME_CONTROLLER_IMPL_CLASSES = listOf(
+            "com.android.systemui.volume.VolumeDialogControllerImpl"
+        )
     }
 
     private var activePanelView: GlassVolumePanelView? = null
@@ -60,6 +67,14 @@ class VolumeHookEntry : IXposedHookLoadPackage {
     private var prefsCache: XSharedPreferences? = null
     private var volumeReceiverRegistered = false
     private var lastUserSliderWriteMs = 0L
+    private val hookedControllerClasses = mutableSetOf<String>()
+    private var lastLayoutKey: String? = null
+
+    @Volatile
+    private var lastActiveStream: Int = AudioManager.STREAM_MUSIC
+
+    @Volatile
+    private var appContextRef: Context? = null
 
     // IMPORTANT: Must NOT instantiate Handler(Looper.getMainLooper()) in constructor!
     // Vector/LSPosed instantiates modules during Zygote.forkCommon() when main Looper is null.
@@ -118,7 +133,7 @@ class VolumeHookEntry : IXposedHookLoadPackage {
 
                         XposedBridge.log("$TAG: Intercepted Samsung dialog '$title'")
                         runCatching {
-                            val shown = showGlassPanel(dialog.context, config)
+                            val shown = showGlassPanel(dialog.context, config, activeStream = lastActiveStream)
                             // Suppress stock Samsung volume dialog only when our panel is shown
                             if (shown) {
                                 param.result = null
@@ -155,7 +170,7 @@ class VolumeHookEntry : IXposedHookLoadPackage {
 
                     XposedBridge.log("$TAG: Intercepted WindowManagerGlobal.addView '$title'")
                     runCatching {
-                        val shown = showGlassPanel(view.context, config)
+                        val shown = showGlassPanel(view.context, config, activeStream = lastActiveStream)
                         if (shown) {
                             // Hide stock view visually & stop touches instead of cancelling addView
                             // (cancelling addView can throw IllegalArgumentException on later removeView)
@@ -193,7 +208,7 @@ class VolumeHookEntry : IXposedHookLoadPackage {
 
                         runCatching {
                             val context = extractContext(param.thisObject) ?: return
-                            showGlassPanel(context, config)
+                            showGlassPanel(context, config, activeStream = lastActiveStream)
                             param.result = null
                         }.onFailure { err ->
                             CrashGuard.recordCrash()
@@ -208,7 +223,111 @@ class VolumeHookEntry : IXposedHookLoadPackage {
             }
         }
 
+        // Strategy 4: Hook IVolumeController.volumeChanged(streamType, flags) via
+        // AudioManager.setVolumeController() AND VolumeDialogControllerImpl directly.
+        // Unlike VOLUME_CHANGED_ACTION, AudioService ALWAYS fires volumeChanged with FLAG_SHOW_UI
+        // on hardware key presses even when volume is ALREADY at 0 or max!
+        runCatching {
+            XposedBridge.hookAllMethods(AudioManager::class.java, "setVolumeController", object : XC_MethodHook() {
+                override fun beforeHookedMethod(param: MethodHookParam) {
+                    val controller = param.args.getOrNull(0) ?: return
+                    val am = param.thisObject as? AudioManager
+                    if (am != null) {
+                        runCatching {
+                            val ctx = XposedHelpers.getObjectField(am, "mApplicationContext") as? Context
+                                ?: XposedHelpers.getObjectField(am, "mOriginalContext") as? Context
+                            if (ctx != null) appContextRef = ctx.applicationContext ?: ctx
+                        }
+                    }
+                    hookVolumeControllerClass(controller.javaClass, "volumeChanged", attached)
+                }
+            })
+            attached.add("AudioManager.setVolumeController")
+        }.onFailure {
+            XposedBridge.log("$TAG: AudioManager.setVolumeController hook failed: ${it.message}")
+        }
+
+        for (vcClassName in VOLUME_CONTROLLER_CLASSES) {
+            val clazz = runCatching {
+                XposedHelpers.findClass(vcClassName, lpparam.classLoader)
+            }.getOrNull() ?: continue
+            hookVolumeControllerClass(clazz, "volumeChanged", attached)
+        }
+
+        for (implClassName in VOLUME_CONTROLLER_IMPL_CLASSES) {
+            val clazz = runCatching {
+                XposedHelpers.findClass(implClassName, lpparam.classLoader)
+            }.getOrNull() ?: continue
+            hookVolumeControllerClass(clazz, "onVolumeChangedW", attached)
+        }
+
         XposedBridge.log("$TAG: SystemUI hooks attached -> $attached")
+    }
+
+    private fun hookVolumeControllerClass(
+        clazz: Class<*>,
+        methodName: String,
+        attached: MutableList<String>? = null
+    ) {
+        val key = "${clazz.name}#$methodName"
+        synchronized(hookedControllerClasses) {
+            if (!hookedControllerClasses.add(key)) return
+        }
+        runCatching {
+            val hooks = XposedBridge.hookAllMethods(clazz, methodName, object : XC_MethodHook() {
+                override fun beforeHookedMethod(param: MethodHookParam) {
+                    val rawStream = param.args.getOrNull(0) as? Int ?: return
+                    val flags = param.args.getOrNull(1) as? Int ?: return
+                    if ((flags and AudioManager.FLAG_SHOW_UI) == 0) return
+                    if (CrashGuard.isTripped()) return
+
+                    val config = readLiveConfig()
+                    if (!config.enabled) return
+
+                    val panel = activePanelView
+                    val recentlyDragged = (System.currentTimeMillis() - lastUserSliderWriteMs) < 350L
+                    if (panel != null && (panel.isUserInteracting() || recentlyDragged)) return
+
+                    val stream = normalizeStreamType(rawStream) ?: lastActiveStream
+                    lastActiveStream = stream
+
+                    val ctx = resolveContext(param.thisObject) ?: return
+                    runCatching {
+                        showGlassPanel(ctx, config, activeStream = stream)
+                    }.onFailure { err ->
+                        CrashGuard.recordCrash()
+                        XposedBridge.log("$TAG: $methodName fault: ${err.message}")
+                        XposedBridge.log(err)
+                    }
+                }
+            })
+            if (!hooks.isNullOrEmpty()) {
+                attached?.add(key)
+                XposedBridge.log("$TAG: Hooked $key")
+            }
+        }.onFailure {
+            synchronized(hookedControllerClasses) { hookedControllerClasses.remove(key) }
+            XposedBridge.log("$TAG: Failed to hook $key: ${it.message}")
+        }
+    }
+
+    private fun normalizeStreamType(rawStream: Int): Int? = when (rawStream) {
+        AudioManager.STREAM_MUSIC,
+        AudioManager.STREAM_RING,
+        AudioManager.STREAM_NOTIFICATION,
+        AudioManager.STREAM_ALARM -> rawStream
+        AudioManager.STREAM_SYSTEM -> AudioManager.STREAM_RING
+        else -> null
+    }
+
+    private fun resolveContext(target: Any?): Context? {
+        extractContext(target)?.let { return it }
+        appContextRef?.let { return it }
+        return runCatching {
+            val atClass = Class.forName("android.app.ActivityThread")
+            val app = atClass.getMethod("currentApplication").invoke(null) as? Context
+            app?.also { appContextRef = it.applicationContext ?: it }
+        }.getOrNull()
     }
 
     private fun readLiveConfig(): VolumeConfig {
@@ -229,6 +348,10 @@ class VolumeHookEntry : IXposedHookLoadPackage {
             ?: runCatching {
                 XposedHelpers.getObjectField(target, "context") as? Context
             }.getOrNull()
+            ?: runCatching {
+                val outer = XposedHelpers.getObjectField(target, "this\$0") ?: return@runCatching null
+                XposedHelpers.getObjectField(outer, "mContext") as? Context
+            }.getOrNull()
     }
 
     private fun ensureVolumeReceiver(appCtx: Context) {
@@ -247,18 +370,13 @@ class VolumeHookEntry : IXposedHookLoadPackage {
 
                 when (intent.action) {
                     ACTION_VOLUME_CHANGED -> {
-                        val stream = intent.getIntExtra(EXTRA_VOLUME_STREAM_TYPE, -1)
+                        val rawStream = intent.getIntExtra(EXTRA_VOLUME_STREAM_TYPE, -1)
                         val level = intent.getIntExtra(EXTRA_VOLUME_STREAM_VALUE, -1)
-                        if (stream != AudioManager.STREAM_MUSIC &&
-                            stream != AudioManager.STREAM_RING &&
-                            stream != AudioManager.STREAM_NOTIFICATION &&
-                            stream != AudioManager.STREAM_ALARM
-                        ) {
-                            return
-                        }
+                        val stream = normalizeStreamType(rawStream) ?: return
+                        lastActiveStream = stream
                         // Ignore echo broadcasts triggered by user dragging inside our panel
                         val panel = activePanelView
-                        val recentlyDragged = (System.currentTimeMillis() - lastUserSliderWriteMs) < 300L
+                        val recentlyDragged = (System.currentTimeMillis() - lastUserSliderWriteMs) < 350L
                         if (panel != null && (panel.isUserInteracting() || recentlyDragged)) {
                             return
                         }
@@ -289,7 +407,7 @@ class VolumeHookEntry : IXposedHookLoadPackage {
     private fun showGlassPanel(
         context: Context,
         config: VolumeConfig,
-        activeStream: Int = AudioManager.STREAM_MUSIC,
+        activeStream: Int = lastActiveStream,
         streamLevelOverride: Int? = null
     ): Boolean {
         val looper = Looper.getMainLooper() ?: return false
@@ -314,6 +432,7 @@ class VolumeHookEntry : IXposedHookLoadPackage {
         streamLevelOverride: Int?
     ): Boolean {
         val appCtx = context.applicationContext ?: context
+        appContextRef = appCtx
         ensureVolumeReceiver(appCtx)
 
         val wm = windowManager ?: (appCtx.getSystemService(Context.WINDOW_SERVICE) as WindowManager).also {
@@ -355,7 +474,6 @@ class VolumeHookEntry : IXposedHookLoadPackage {
         if (wasHidden) {
             panel.resetToCompact()
         }
-        panel.setActiveStream(activeStream)
 
         val mediaLevel = if (activeStream == AudioManager.STREAM_MUSIC && streamLevelOverride != null) {
             streamLevelOverride
@@ -370,6 +488,7 @@ class VolumeHookEntry : IXposedHookLoadPackage {
             streamLevelOverride
         } else audio.getStreamVolume(AudioManager.STREAM_ALARM)
 
+        val shouldAnimateLevels = !wasHidden
         panel.setStreamLevels(
             media = mediaLevel,
             mediaMax = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC),
@@ -378,8 +497,10 @@ class VolumeHookEntry : IXposedHookLoadPackage {
             notif = notifLevel,
             notifMax = audio.getStreamMaxVolume(AudioManager.STREAM_NOTIFICATION),
             alarm = alarmLevel,
-            alarmMax = audio.getStreamMaxVolume(AudioManager.STREAM_ALARM)
+            alarmMax = audio.getStreamMaxVolume(AudioManager.STREAM_ALARM),
+            animate = shouldAnimateLevels
         )
+        panel.setActiveStream(activeStream, animate = shouldAnimateLevels)
         panel.setRingerMode(audio.ringerMode)
         panel.setDndEnabled(notifManager.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL)
         if (wasHidden) {
@@ -389,22 +510,27 @@ class VolumeHookEntry : IXposedHookLoadPackage {
         val density = appCtx.resources.displayMetrics.density
         val screenH = appCtx.resources.displayMetrics.heightPixels
         val gravityH = if (config.side == PanelSide.RIGHT) Gravity.END else Gravity.START
+        val useBlur = config.blurRadiusPx > 0
+        val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
+            (if (useBlur) WindowManager.LayoutParams.FLAG_BLUR_BEHIND else 0)
+        // Center-relative offset keeps expanded cards safely inside screen bounds
+        val offsetY = (((config.verticalPositionPercent - 50) / 100f) * (screenH * 0.62f)).toInt()
+        val layoutKey = "${config.side}|${config.verticalPositionPercent}|${config.blurRadiusPx}|$screenH"
+
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             TYPE_VOLUME_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
-                WindowManager.LayoutParams.FLAG_BLUR_BEHIND,
+            flags,
             PixelFormat.TRANSLUCENT
         ).apply {
             title = "GlassVolumeOverlay"
-            gravity = gravityH or Gravity.TOP
+            gravity = gravityH or Gravity.CENTER_VERTICAL
             x = (10 * density).toInt()
-            y = ((config.verticalPositionPercent / 100f) * screenH - (130 * density)).toInt()
-                .coerceAtLeast((48 * density).toInt())
-            blurBehindRadius = config.blurRadiusPx
+            y = offsetY
+            blurBehindRadius = if (useBlur) config.blurRadiusPx else 0
         }
 
         if (wasHidden) {
@@ -423,12 +549,16 @@ class VolumeHookEntry : IXposedHookLoadPackage {
                 }
             }
             if (added) {
+                lastLayoutKey = layoutKey
                 panel.animateIn()
             }
             return added
         } else {
-            runCatching { wm.updateViewLayout(panel, params) }
-            panel.scheduleDismiss()
+            if (layoutKey != lastLayoutKey) {
+                lastLayoutKey = layoutKey
+                runCatching { wm.updateViewLayout(panel, params) }
+            }
+            panel.cancelDismissAndShow()
             return true
         }
     }
@@ -436,6 +566,12 @@ class VolumeHookEntry : IXposedHookLoadPackage {
     private fun removePanel() {
         val view = activePanelView ?: return
         val wm = windowManager ?: return
+        lastLayoutKey = null
+        view.cancelPanelAnimations()
+        view.alpha = 1f
+        view.translationX = 0f
+        view.scaleX = 1f
+        view.scaleY = 1f
         if (view.windowToken != null) {
             runCatching { wm.removeView(view) }
         }

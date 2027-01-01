@@ -169,7 +169,7 @@ class MainActivity : AppCompatActivity() {
 
             previewPanel = GlassVolumePanelView(this@MainActivity).apply {
                 this.config = this@MainActivity.config.copy(timeoutMs = 60_000)
-                setStreamLevels(4, 15, 0, 15, 0, 15, 6, 15)
+                setStreamLevels(4, 15, 0, 15, 0, 15, 6, 15, animate = false)
                 setActiveApps(
                     listOf(
                         AppVolumeItem("com.spotify.music", "Spot", 82),
@@ -178,15 +178,17 @@ class MainActivity : AppCompatActivity() {
                     )
                 )
             }
+            val previewGravity = Gravity.CENTER_VERTICAL or
+                if (config.side == PanelSide.RIGHT) Gravity.END else Gravity.START
             stage.addView(
                 previewPanel,
                 FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
-                    Gravity.CENTER
+                    previewGravity
                 )
             )
-            addView(stage, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(310)))
+            addView(stage, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(392)))
 
             val btnRow = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -451,6 +453,14 @@ class MainActivity : AppCompatActivity() {
         config = transform(config)
         config.saveTo(prefs)
         previewPanel.config = config.copy(timeoutMs = 60_000)
+        (previewPanel.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+            val targetGravity = Gravity.CENTER_VERTICAL or
+                if (config.side == PanelSide.RIGHT) Gravity.END else Gravity.START
+            if (lp.gravity != targetGravity) {
+                lp.gravity = targetGravity
+                previewPanel.layoutParams = lp
+            }
+        }
     }
 
     private fun makeCard(strokeColor: Int = color(R.color.stroke_subtle)): LinearLayout {

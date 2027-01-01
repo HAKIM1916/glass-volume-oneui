@@ -116,6 +116,10 @@ class SpringVolumePill @JvmOverloads constructor(
     private val trackRect = RectF()
     private val clipPath = Path()
     private val wavePath = Path()
+    private val glyphPath = Path()
+    private val glyphArc1 = RectF()
+    private val glyphArc2 = RectF()
+    private val glyphBox = RectF()
 
     private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val topMistPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -239,24 +243,29 @@ class SpringVolumePill @JvmOverloads constructor(
         }
     }
 
-    fun playEntrancePulse() {
-        scaleX = 0.92f
-        scaleY = 0.90f
-        alpha = 0.35f
-        animate()
-            .scaleX(1f)
-            .scaleY(1f)
-            .alpha(1f)
-            .setDuration(360)
-            .start()
+    fun playLiquidRipple() {
         val target = currentLevel.toFloat() / maxLevel.toFloat()
         if (target > 0.02f) {
-            exciteWave(0.85f)
-            spawnSparkles(count = 6)
-            progressSpring.cancel()
-            visualProgress = (target - 0.08f).coerceAtLeast(0f)
-            progressSpring.animateToFinalPosition(target)
+            exciteWave(0.68f)
+            spawnSparkles(count = 5)
+        } else {
+            exciteWave(0.32f)
         }
+    }
+
+    fun playEntrancePulse() {
+        playLiquidRipple()
+    }
+
+    override fun onDetachedFromWindow() {
+        removeCallbacks(frameTick)
+        animScheduled = false
+        lastFrameMs = 0L
+        animate().cancel()
+        progressSpring.cancel()
+        stretchSpring.cancel()
+        touchGlowSpring.cancel()
+        super.onDetachedFromWindow()
     }
 
     private fun exciteWave(amount: Float) {
@@ -353,6 +362,7 @@ class SpringVolumePill @JvmOverloads constructor(
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 parent?.requestDisallowInterceptTouchEvent(true)
+                lastHapticStep = -1
                 touchY = event.y
                 touchGlowSpring.animateToFinalPosition(1f)
                 onInteractionChanged?.invoke(true)
@@ -467,7 +477,9 @@ class SpringVolumePill @JvmOverloads constructor(
             (dp(0.8f) + waveEnergy * dp(2.4f)) * nearEdgeFade
         } else 0f
 
-        if (p > 0.005f) {
+        if (p <= 0.005f) {
+            wavePath.reset()
+        } else {
             // Soft luminous mist halo drawn behind the white fill; bottom extends past wave trough
             // so there is never an exposed horizontal edge or dark seam.
             val glowHeight = dp(28f) + waveEnergy * dp(26f)
@@ -553,12 +565,12 @@ class SpringVolumePill @JvmOverloads constructor(
         val muted = visualProgress <= 0.02f
 
         iconPaintLight.color = if (muted) Color.argb(120, 235, 235, 240) else Color.argb(240, 255, 255, 255)
-        drawGlyph(canvas, cx, cy, iconSize, iconPaintLight, muted)
+        drawGlyph(canvas, cx, cy, iconSize, iconPaintLight, muted, insideFill = false)
 
         if (p > 0.02f) {
             canvas.save()
             canvas.clipPath(wavePath)
-            drawGlyph(canvas, cx, cy, iconSize, iconPaintDark, muted = false)
+            drawGlyph(canvas, cx, cy, iconSize, iconPaintDark, muted = false, insideFill = true)
             canvas.restore()
         }
 
@@ -579,28 +591,35 @@ class SpringVolumePill @JvmOverloads constructor(
         canvas.drawRoundRect(trackRect, corner, corner, borderPaint)
     }
 
-    private fun drawGlyph(canvas: Canvas, cx: Float, cy: Float, r: Float, paint: Paint, muted: Boolean) {
+    private fun drawGlyph(
+        canvas: Canvas,
+        cx: Float,
+        cy: Float,
+        r: Float,
+        paint: Paint,
+        muted: Boolean,
+        insideFill: Boolean
+    ) {
         when (iconType) {
             IconType.MEDIA -> {
                 paint.style = Paint.Style.FILL
-                val speaker = Path().apply {
-                    moveTo(cx - r * 0.85f, cy - r * 0.34f)
-                    lineTo(cx - r * 0.32f, cy - r * 0.34f)
-                    lineTo(cx + r * 0.25f, cy - r * 0.88f)
-                    lineTo(cx + r * 0.25f, cy + r * 0.88f)
-                    lineTo(cx - r * 0.32f, cy + r * 0.34f)
-                    lineTo(cx - r * 0.85f, cy + r * 0.34f)
-                    close()
-                }
-                canvas.drawPath(speaker, paint)
+                glyphPath.reset()
+                glyphPath.moveTo(cx - r * 0.85f, cy - r * 0.34f)
+                glyphPath.lineTo(cx - r * 0.32f, cy - r * 0.34f)
+                glyphPath.lineTo(cx + r * 0.25f, cy - r * 0.88f)
+                glyphPath.lineTo(cx + r * 0.25f, cy + r * 0.88f)
+                glyphPath.lineTo(cx - r * 0.32f, cy + r * 0.34f)
+                glyphPath.lineTo(cx - r * 0.85f, cy + r * 0.34f)
+                glyphPath.close()
+                canvas.drawPath(glyphPath, paint)
                 paint.style = Paint.Style.STROKE
                 paint.strokeWidth = dp(1.8f)
                 if (!muted) {
-                    val arc1 = RectF(cx + r * 0.30f, cy - r * 0.42f, cx + r * 0.72f, cy + r * 0.42f)
-                    canvas.drawArc(arc1, -55f, 110f, false, paint)
+                    glyphArc1.set(cx + r * 0.30f, cy - r * 0.42f, cx + r * 0.72f, cy + r * 0.42f)
+                    canvas.drawArc(glyphArc1, -55f, 110f, false, paint)
                     if (visualProgress > 0.55f) {
-                        val arc2 = RectF(cx + r * 0.26f, cy - r * 0.78f, cx + r * 1.05f, cy + r * 0.78f)
-                        canvas.drawArc(arc2, -55f, 110f, false, paint)
+                        glyphArc2.set(cx + r * 0.26f, cy - r * 0.78f, cx + r * 1.05f, cy + r * 0.78f)
+                        canvas.drawArc(glyphArc2, -55f, 110f, false, paint)
                     }
                 }
             }
@@ -617,25 +636,32 @@ class SpringVolumePill @JvmOverloads constructor(
 
             IconType.NOTIF -> {
                 paint.style = Paint.Style.FILL
-                val bell = Path().apply {
-                    moveTo(cx, cy - r * 0.84f)
-                    cubicTo(cx - r * 0.62f, cy - r * 0.76f, cx - r * 0.62f, cy + r * 0.18f, cx - r * 0.86f, cy + r * 0.48f)
-                    lineTo(cx + r * 0.86f, cy + r * 0.48f)
-                    cubicTo(cx + r * 0.62f, cy + r * 0.18f, cx + r * 0.62f, cy - r * 0.76f, cx, cy - r * 0.84f)
-                    close()
-                }
-                canvas.drawPath(bell, paint)
+                glyphPath.reset()
+                glyphPath.moveTo(cx, cy - r * 0.84f)
+                glyphPath.cubicTo(
+                    cx - r * 0.62f, cy - r * 0.76f,
+                    cx - r * 0.62f, cy + r * 0.18f,
+                    cx - r * 0.86f, cy + r * 0.48f
+                )
+                glyphPath.lineTo(cx + r * 0.86f, cy + r * 0.48f)
+                glyphPath.cubicTo(
+                    cx + r * 0.62f, cy + r * 0.18f,
+                    cx + r * 0.62f, cy - r * 0.76f,
+                    cx, cy - r * 0.84f
+                )
+                glyphPath.close()
+                canvas.drawPath(glyphPath, paint)
                 canvas.drawCircle(cx, cy + r * 0.68f, r * 0.20f, paint)
             }
 
             IconType.ALARM -> {
                 paint.style = Paint.Style.FILL
                 canvas.drawCircle(cx, cy + r * 0.08f, r * 0.72f, paint)
-                // Clock hands carved with contrast
+                // Clock hands carved with accurate split-tone contrast
                 val oldColor = paint.color
                 paint.style = Paint.Style.STROKE
                 paint.strokeWidth = dp(1.8f)
-                paint.color = if (visualProgress > 0.22f) Color.WHITE else Color.rgb(24, 24, 28)
+                paint.color = if (insideFill) Color.WHITE else Color.rgb(24, 24, 28)
                 canvas.drawLine(cx, cy - r * 0.24f, cx, cy + r * 0.10f, paint)
                 canvas.drawLine(cx, cy + r * 0.10f, cx + r * 0.30f, cy + r * 0.26f, paint)
                 paint.color = oldColor
@@ -646,8 +672,8 @@ class SpringVolumePill @JvmOverloads constructor(
             IconType.APP -> {
                 paint.style = Paint.Style.STROKE
                 paint.strokeWidth = dp(1.9f)
-                val box = RectF(cx - r * 0.68f, cy - r * 0.68f, cx + r * 0.68f, cy + r * 0.68f)
-                canvas.drawRoundRect(box, r * 0.32f, r * 0.32f, paint)
+                glyphBox.set(cx - r * 0.68f, cy - r * 0.68f, cx + r * 0.68f, cy + r * 0.68f)
+                canvas.drawRoundRect(glyphBox, r * 0.32f, r * 0.32f, paint)
                 paint.style = Paint.Style.FILL
                 canvas.drawCircle(cx, cy, r * 0.26f, paint)
             }

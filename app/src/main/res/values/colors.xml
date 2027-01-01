@@ -1,15 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="bg_primary">#07070C</color>
-    <color name="surface_card">#14131E</color>
-    <color name="surface_card_elevated">#1D1B2B</color>
+    <color name="bg_primary">#06070B</color>
+    <color name="surface_card">#12131D</color>
+    <color name="surface_card_elevated">#1A1C2B</color>
     <color name="accent_violet">#8B6CFF</color>
-    <color name="accent_violet_soft">#261E47</color>
-    <color name="accent_cyan">#67E8F9</color>
-    <color name="text_primary">#F7F6FF</color>
-    <color name="text_secondary">#9F9BB5</color>
+    <color name="accent_violet_soft">#241D44</color>
+    <color name="accent_cyan">#4FE3C1</color>
+    <color name="text_primary">#F6F7FF</color>
+    <color name="text_secondary">#999DB8</color>
     <color name="status_active">#34D399</color>
     <color name="status_warn">#FBBF24</color>
     <color name="status_danger">#F87171</color>
-    <color name="stroke_subtle">#29253B</color>
+    <color name="stroke_subtle">#2A2E45</color>
 </resources>

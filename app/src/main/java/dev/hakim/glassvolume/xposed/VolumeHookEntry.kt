@@ -2,7 +2,10 @@ package dev.hakim.glassvolume.xposed
 
 import android.app.Dialog
 import android.app.NotificationManager
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.PixelFormat
 import android.media.AudioManager
@@ -31,6 +34,10 @@ class VolumeHookEntry : IXposedHookLoadPackage {
         private const val SYSUI_PKG = "com.android.systemui"
         private const val SELF_PKG = "dev.hakim.glassvolume"
 
+        private const val ACTION_VOLUME_CHANGED = "android.media.VOLUME_CHANGED_ACTION"
+        private const val EXTRA_VOLUME_STREAM_TYPE = "android.media.EXTRA_VOLUME_STREAM_TYPE"
+        private const val EXTRA_VOLUME_STREAM_VALUE = "android.media.EXTRA_VOLUME_STREAM_VALUE"
+
         // Samsung One UI 9 uses VolumePanelWindow & VolumePanelExpandWindow
         private val VOLUME_WINDOW_TITLES = setOf(
             "VolumePanelWindow",
@@ -51,19 +58,11 @@ class VolumeHookEntry : IXposedHookLoadPackage {
     private var activePanelView: GlassVolumePanelView? = null
     private var windowManager: WindowManager? = null
     private var prefsCache: XSharedPreferences? = null
+    private var volumeReceiverRegistered = false
+    private var lastUserSliderWriteMs = 0L
 
     // IMPORTANT: Must NOT instantiate Handler(Looper.getMainLooper()) in constructor!
     // Vector/LSPosed instantiates modules during Zygote.forkCommon() when main Looper is null.
-    private fun postOnMain(block: () -> Unit) {
-        val looper = Looper.getMainLooper()
-        if (looper != null) {
-            if (Looper.myLooper() == looper) {
-                block()
-            } else {
-                Handler(looper).post(block)
-            }
-        }
-    }
 
     override fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam) {
         XposedBridge.log("$TAG: handleLoadPackage -> ${lpparam.packageName} (process=${lpparam.processName})")
@@ -119,9 +118,11 @@ class VolumeHookEntry : IXposedHookLoadPackage {
 
                         XposedBridge.log("$TAG: Intercepted Samsung dialog '$title'")
                         runCatching {
-                            showGlassPanel(dialog.context, config)
-                            // Suppress stock Samsung volume dialog cleanly
-                            param.result = null
+                            val shown = showGlassPanel(dialog.context, config)
+                            // Suppress stock Samsung volume dialog only when our panel is shown
+                            if (shown) {
+                                param.result = null
+                            }
                         }.onFailure { err ->
                             CrashGuard.recordCrash()
                             XposedBridge.log("$TAG: Dialog intercept fault: ${err.message}")
@@ -154,16 +155,18 @@ class VolumeHookEntry : IXposedHookLoadPackage {
 
                     XposedBridge.log("$TAG: Intercepted WindowManagerGlobal.addView '$title'")
                     runCatching {
-                        showGlassPanel(view.context, config)
-                        // Hide stock view visually & stop touches instead of cancelling addView
-                        // (cancelling addView can throw IllegalArgumentException on later removeView)
-                        view.visibility = View.GONE
-                        view.alpha = 0f
-                        attrs.width = 0
-                        attrs.height = 0
-                        attrs.flags = attrs.flags or
-                            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        val shown = showGlassPanel(view.context, config)
+                        if (shown) {
+                            // Hide stock view visually & stop touches instead of cancelling addView
+                            // (cancelling addView can throw IllegalArgumentException on later removeView)
+                            view.visibility = View.GONE
+                            view.alpha = 0f
+                            attrs.width = 0
+                            attrs.height = 0
+                            attrs.flags = attrs.flags or
+                                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        }
                     }.onFailure { err ->
                         CrashGuard.recordCrash()
                         XposedBridge.log("$TAG: addView intercept fault: ${err.message}")
@@ -228,100 +231,205 @@ class VolumeHookEntry : IXposedHookLoadPackage {
             }.getOrNull()
     }
 
-    private fun showGlassPanel(context: Context, config: VolumeConfig) {
-        postOnMain {
-            val appCtx = context.applicationContext ?: context
-            val wm = windowManager ?: (appCtx.getSystemService(Context.WINDOW_SERVICE) as WindowManager).also {
-                windowManager = it
-            }
-            val audio = appCtx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-            val notifManager = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    private fun ensureVolumeReceiver(appCtx: Context) {
+        if (volumeReceiverRegistered) return
+        volumeReceiverRegistered = true
+        val filter = IntentFilter().apply {
+            addAction(ACTION_VOLUME_CHANGED)
+            addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
+            addAction(NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED)
+        }
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                if (CrashGuard.isTripped()) return
+                val config = readLiveConfig()
+                if (!config.enabled) return
 
-            val panel = activePanelView ?: GlassVolumePanelView(appCtx).also { view ->
-                activePanelView = view
-                view.onStreamVolumeChange = { stream, level ->
-                    runCatching { audio.setStreamVolume(stream, level, 0) }
-                }
-                view.onRingerModeChange = { mode ->
-                    runCatching { audio.ringerMode = mode }
-                }
-                view.onDndToggle = {
-                    runCatching {
-                        val filter = notifManager.currentInterruptionFilter
-                        val next = if (filter == NotificationManager.INTERRUPTION_FILTER_ALL) {
-                            NotificationManager.INTERRUPTION_FILTER_PRIORITY
-                        } else {
-                            NotificationManager.INTERRUPTION_FILTER_ALL
+                when (intent.action) {
+                    ACTION_VOLUME_CHANGED -> {
+                        val stream = intent.getIntExtra(EXTRA_VOLUME_STREAM_TYPE, -1)
+                        val level = intent.getIntExtra(EXTRA_VOLUME_STREAM_VALUE, -1)
+                        if (stream != AudioManager.STREAM_MUSIC &&
+                            stream != AudioManager.STREAM_RING &&
+                            stream != AudioManager.STREAM_NOTIFICATION &&
+                            stream != AudioManager.STREAM_ALARM
+                        ) {
+                            return
                         }
-                        notifManager.setInterruptionFilter(next)
+                        // Ignore echo broadcasts triggered by user dragging inside our panel
+                        val panel = activePanelView
+                        val recentlyDragged = (System.currentTimeMillis() - lastUserSliderWriteMs) < 300L
+                        if (panel != null && (panel.isUserInteracting() || recentlyDragged)) {
+                            return
+                        }
+                        showGlassPanel(appCtx, config, stream, if (level >= 0) level else null)
+                    }
+                    AudioManager.RINGER_MODE_CHANGED_ACTION -> {
+                        val audio = appCtx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                        activePanelView?.setRingerMode(audio.ringerMode)
+                    }
+                    NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED -> {
+                        val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                        activePanelView?.setDndEnabled(
+                            nm.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL
+                        )
                     }
                 }
-                view.onAppVolumeChange = { pkg, level ->
-                    applyPerAppVolume(audio, pkg, level)
+            }
+        }
+        runCatching {
+            appCtx.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            XposedBridge.log("$TAG: Volume change receiver registered")
+        }.onFailure { err ->
+            volumeReceiverRegistered = false
+            XposedBridge.log("$TAG: Failed to register volume receiver: ${err.message}")
+        }
+    }
+
+    private fun showGlassPanel(
+        context: Context,
+        config: VolumeConfig,
+        activeStream: Int = AudioManager.STREAM_MUSIC,
+        streamLevelOverride: Int? = null
+    ): Boolean {
+        val looper = Looper.getMainLooper() ?: return false
+        if (Looper.myLooper() == looper) {
+            return showGlassPanelOnMain(context, config, activeStream, streamLevelOverride)
+        }
+        Handler(looper).post {
+            runCatching { showGlassPanelOnMain(context, config, activeStream, streamLevelOverride) }
+                .onFailure { err ->
+                    CrashGuard.recordCrash()
+                    XposedBridge.log("$TAG: Deferred showGlassPanel fault: ${err.message}")
+                    XposedBridge.log(err)
                 }
-                view.onRequestDismiss = {
-                    removePanel()
+        }
+        return true
+    }
+
+    private fun showGlassPanelOnMain(
+        context: Context,
+        config: VolumeConfig,
+        activeStream: Int,
+        streamLevelOverride: Int?
+    ): Boolean {
+        val appCtx = context.applicationContext ?: context
+        ensureVolumeReceiver(appCtx)
+
+        val wm = windowManager ?: (appCtx.getSystemService(Context.WINDOW_SERVICE) as WindowManager).also {
+            windowManager = it
+        }
+        val audio = appCtx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val notifManager = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+
+        val panel = activePanelView ?: GlassVolumePanelView(appCtx).also { view ->
+            activePanelView = view
+            view.onStreamVolumeChange = { stream, level ->
+                lastUserSliderWriteMs = System.currentTimeMillis()
+                runCatching { audio.setStreamVolume(stream, level, 0) }
+            }
+            view.onRingerModeChange = { mode ->
+                runCatching { audio.ringerMode = mode }
+            }
+            view.onDndToggle = {
+                runCatching {
+                    val filter = notifManager.currentInterruptionFilter
+                    val next = if (filter == NotificationManager.INTERRUPTION_FILTER_ALL) {
+                        NotificationManager.INTERRUPTION_FILTER_PRIORITY
+                    } else {
+                        NotificationManager.INTERRUPTION_FILTER_ALL
+                    }
+                    notifManager.setInterruptionFilter(next)
                 }
             }
+            view.onAppVolumeChange = { pkg, level ->
+                applyPerAppVolume(audio, pkg, level)
+            }
+            view.onRequestDismiss = {
+                removePanel()
+            }
+        }
 
-            panel.config = config
-            panel.setStreamLevels(
-                media = audio.getStreamVolume(AudioManager.STREAM_MUSIC),
-                mediaMax = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC),
-                ring = audio.getStreamVolume(AudioManager.STREAM_RING),
-                ringMax = audio.getStreamMaxVolume(AudioManager.STREAM_RING),
-                notif = audio.getStreamVolume(AudioManager.STREAM_NOTIFICATION),
-                notifMax = audio.getStreamMaxVolume(AudioManager.STREAM_NOTIFICATION),
-                alarm = audio.getStreamVolume(AudioManager.STREAM_ALARM),
-                alarmMax = audio.getStreamMaxVolume(AudioManager.STREAM_ALARM)
-            )
-            panel.setRingerMode(audio.ringerMode)
-            panel.setDndEnabled(notifManager.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL)
+        val wasHidden = panel.windowToken == null
+        panel.config = config
+        if (wasHidden) {
+            panel.resetToCompact()
+        }
+        panel.setActiveStream(activeStream)
+
+        val mediaLevel = if (activeStream == AudioManager.STREAM_MUSIC && streamLevelOverride != null) {
+            streamLevelOverride
+        } else audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+        val ringLevel = if (activeStream == AudioManager.STREAM_RING && streamLevelOverride != null) {
+            streamLevelOverride
+        } else audio.getStreamVolume(AudioManager.STREAM_RING)
+        val notifLevel = if (activeStream == AudioManager.STREAM_NOTIFICATION && streamLevelOverride != null) {
+            streamLevelOverride
+        } else audio.getStreamVolume(AudioManager.STREAM_NOTIFICATION)
+        val alarmLevel = if (activeStream == AudioManager.STREAM_ALARM && streamLevelOverride != null) {
+            streamLevelOverride
+        } else audio.getStreamVolume(AudioManager.STREAM_ALARM)
+
+        panel.setStreamLevels(
+            media = mediaLevel,
+            mediaMax = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC),
+            ring = ringLevel,
+            ringMax = audio.getStreamMaxVolume(AudioManager.STREAM_RING),
+            notif = notifLevel,
+            notifMax = audio.getStreamMaxVolume(AudioManager.STREAM_NOTIFICATION),
+            alarm = alarmLevel,
+            alarmMax = audio.getStreamMaxVolume(AudioManager.STREAM_ALARM)
+        )
+        panel.setRingerMode(audio.ringerMode)
+        panel.setDndEnabled(notifManager.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL)
+        if (wasHidden) {
             panel.setActiveApps(discoverActiveApps(appCtx, audio))
+        }
 
-            val density = appCtx.resources.displayMetrics.density
-            val screenH = appCtx.resources.displayMetrics.heightPixels
-            val gravityH = if (config.side == PanelSide.RIGHT) Gravity.END else Gravity.START
-            val params = WindowManager.LayoutParams(
-                WindowManager.LayoutParams.WRAP_CONTENT,
-                WindowManager.LayoutParams.WRAP_CONTENT,
-                TYPE_VOLUME_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                    WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
-                    WindowManager.LayoutParams.FLAG_BLUR_BEHIND,
-                PixelFormat.TRANSLUCENT
-            ).apply {
-                title = "GlassVolumeOverlay"
-                gravity = gravityH or Gravity.TOP
-                x = (10 * density).toInt()
-                y = ((config.verticalPositionPercent / 100f) * screenH - (130 * density)).toInt()
-                    .coerceAtLeast((48 * density).toInt())
-                blurBehindRadius = config.blurRadiusPx
-            }
+        val density = appCtx.resources.displayMetrics.density
+        val screenH = appCtx.resources.displayMetrics.heightPixels
+        val gravityH = if (config.side == PanelSide.RIGHT) Gravity.END else Gravity.START
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            TYPE_VOLUME_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
+                WindowManager.LayoutParams.FLAG_BLUR_BEHIND,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            title = "GlassVolumeOverlay"
+            gravity = gravityH or Gravity.TOP
+            x = (10 * density).toInt()
+            y = ((config.verticalPositionPercent / 100f) * screenH - (130 * density)).toInt()
+                .coerceAtLeast((48 * density).toInt())
+            blurBehindRadius = config.blurRadiusPx
+        }
 
-            if (panel.windowToken == null) {
-                val added = runCatching {
+        if (wasHidden) {
+            val added = runCatching {
+                wm.addView(panel, params)
+                true
+            }.getOrElse { firstErr ->
+                XposedBridge.log("$TAG: TYPE_VOLUME_OVERLAY add failed (${firstErr.message}), trying TYPE_APPLICATION_OVERLAY")
+                params.type = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                runCatching {
                     wm.addView(panel, params)
                     true
-                }.getOrElse { firstErr ->
-                    XposedBridge.log("$TAG: TYPE_VOLUME_OVERLAY add failed (${firstErr.message}), trying TYPE_APPLICATION_OVERLAY")
-                    params.type = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-                    runCatching {
-                        wm.addView(panel, params)
-                        true
-                    }.getOrElse { secondErr ->
-                        XposedBridge.log("$TAG: addView fallback failed: ${secondErr.message}")
-                        false
-                    }
+                }.getOrElse { secondErr ->
+                    XposedBridge.log("$TAG: addView fallback failed: ${secondErr.message}")
+                    false
                 }
-                if (added) {
-                    panel.animateIn()
-                }
-            } else {
-                runCatching { wm.updateViewLayout(panel, params) }
-                panel.scheduleDismiss()
             }
+            if (added) {
+                panel.animateIn()
+            }
+            return added
+        } else {
+            runCatching { wm.updateViewLayout(panel, params) }
+            panel.scheduleDismiss()
+            return true
         }
     }
 

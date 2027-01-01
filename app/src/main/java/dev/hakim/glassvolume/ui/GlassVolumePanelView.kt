@@ -7,9 +7,9 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Shader
-import android.graphics.drawable.GradientDrawable
 import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
@@ -17,6 +17,7 @@ import android.text.TextUtils
 import android.util.AttributeSet
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
 import android.view.View
 import android.view.animation.OvershootInterpolator
 import android.widget.FrameLayout
@@ -37,11 +38,14 @@ data class AppVolumeItem(
 )
 
 /**
- * Outer Liquid Glass Volume Panel matching the reference video:
- * - Rounded dark frosted glass container with bright specular top-to-bottom white rim stroke
- * - 4 tall glass capsules side-by-side: Media, Ring, Notification, Alarm with labels underneath
- * - Optional quick controls row (Ringer mode, DND, Expand per-app sliders)
- * - Smooth spring entrance/exit from Right or Left edge
+ * Liquid Glass Volume Panel with two states matching the user's reference:
+ * 1. Compact state (default on open):
+ *    - Single tall glass capsule for the currently active stream
+ *    - 3 stacked frosted-glass pill buttons underneath: More (...), Ringer mode, DND (moon)
+ * 2. Expanded state (tapping ...):
+ *    - Outer dark frosted glass card with bright specular rim
+ *    - 4 tall glass capsules side-by-side: Media, Ring, Notification, Alarm with labels
+ *    - Optional per-app volume sliders and quick controls underneath
  */
 class GlassVolumePanelView @JvmOverloads constructor(
     context: Context,
@@ -61,11 +65,13 @@ class GlassVolumePanelView @JvmOverloads constructor(
     var onAppVolumeChange: ((packageName: String, level: Int) -> Unit)? = null
     var onRequestDismiss: (() -> Unit)? = null
 
-    private var isExpanded = true
-    private var showExtras = false
+    private var isExpanded = false
+    private var activeStream = AudioManager.STREAM_MUSIC
     private var ringerMode = AudioManager.RINGER_MODE_NORMAL
     private var dndEnabled = false
     private var interacting = false
+
+    fun isUserInteracting(): Boolean = interacting
 
     private val handler = Handler(Looper.getMainLooper())
     private val dismissRunnable = Runnable {
@@ -74,6 +80,30 @@ class GlassVolumePanelView @JvmOverloads constructor(
         }
     }
 
+    // Stream cache so compact pill stays in sync with expanded pills
+    private val streamLevels = mutableMapOf(
+        AudioManager.STREAM_MUSIC to 7,
+        AudioManager.STREAM_RING to 8,
+        AudioManager.STREAM_NOTIFICATION to 6,
+        AudioManager.STREAM_ALARM to 10
+    )
+    private val streamMaxes = mutableMapOf(
+        AudioManager.STREAM_MUSIC to 15,
+        AudioManager.STREAM_RING to 15,
+        AudioManager.STREAM_NOTIFICATION to 15,
+        AudioManager.STREAM_ALARM to 15
+    )
+
+    // Compact container (default)
+    private val compactColumn = LinearLayout(context)
+    private val compactPill = SpringVolumePill(context).apply {
+        iconType = SpringVolumePill.IconType.MEDIA
+    }
+    private val compactMoreBtn = GlassActionButton(context, GlassActionButton.Icon.MORE)
+    private val compactRingerBtn = GlassActionButton(context, GlassActionButton.Icon.BELL)
+    private val compactDndBtn = GlassActionButton(context, GlassActionButton.Icon.MOON)
+
+    // Expanded container (4-pill card)
     private val cardContainer = GlassOuterCard(context)
     private val slidersRow = LinearLayout(context)
     private val appsRow = LinearLayout(context)
@@ -85,9 +115,9 @@ class GlassVolumePanelView @JvmOverloads constructor(
     private val notifPill = SpringVolumePill(context).apply { iconType = SpringVolumePill.IconType.NOTIF }
     private val alarmPill = SpringVolumePill(context).apply { iconType = SpringVolumePill.IconType.ALARM }
 
-    private val ringerButton = TextView(context)
-    private val dndButton = TextView(context)
-    private val expandButton = TextView(context)
+    private val expandedRingerBtn = GlassActionButton(context, GlassActionButton.Icon.BELL)
+    private val expandedDndBtn = GlassActionButton(context, GlassActionButton.Icon.MOON)
+    private val collapseBtn = GlassActionButton(context, GlassActionButton.Icon.COLLAPSE)
 
     private val slideSpring = SpringAnimation(this, DynamicAnimation.TRANSLATION_X).apply {
         spring = SpringForce(0f).apply {
@@ -113,17 +143,62 @@ class GlassVolumePanelView @JvmOverloads constructor(
     init {
         clipChildren = false
         clipToPadding = false
-        buildLayout()
+        buildCompactLayout()
+        buildExpandedLayout()
         applyConfig()
         bindListeners()
+        syncCompactFromActiveStream(animate = false)
+        updateModeVisibility(animate = false)
     }
 
-    private fun buildLayout() {
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_OUTSIDE) {
+            if (!interacting) {
+                animateOut { onRequestDismiss?.invoke() }
+            }
+            return true
+        }
+        return super.onTouchEvent(event)
+    }
+
+    private fun buildCompactLayout() {
+        compactColumn.orientation = LinearLayout.VERTICAL
+        compactColumn.gravity = Gravity.CENTER_HORIZONTAL
+        compactColumn.clipChildren = false
+        compactColumn.clipToPadding = false
+        compactColumn.setPadding(dp(4), dp(4), dp(4), dp(4))
+
+        compactColumn.addView(
+            compactPill,
+            LinearLayout.LayoutParams(dp(54), dp(192)).apply {
+                bottomMargin = dp(10)
+            }
+        )
+
+        val btnLp = {
+            LinearLayout.LayoutParams(dp(50), dp(36)).apply {
+                bottomMargin = dp(9)
+            }
+        }
+        compactColumn.addView(compactMoreBtn, btnLp())
+        compactColumn.addView(compactRingerBtn, btnLp())
+        compactColumn.addView(
+            compactDndBtn,
+            LinearLayout.LayoutParams(dp(50), dp(36))
+        )
+
+        addView(
+            compactColumn,
+            LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER)
+        )
+    }
+
+    private fun buildExpandedLayout() {
         cardContainer.orientation = LinearLayout.VERTICAL
         cardContainer.gravity = Gravity.CENTER_HORIZONTAL
         cardContainer.clipChildren = false
         cardContainer.clipToPadding = false
-        cardContainer.setPadding(dp(14), dp(14), dp(14), dp(14))
+        cardContainer.setPadding(dp(14), dp(14), dp(14), dp(12))
 
         slidersRow.orientation = LinearLayout.HORIZONTAL
         slidersRow.gravity = Gravity.CENTER
@@ -167,7 +242,7 @@ class GlassVolumePanelView @JvmOverloads constructor(
 
         cardContainer.addView(slidersRow)
 
-        // Optional per-app volume section (revealed when tapping extra pill)
+        // Optional per-app volume section
         appsHeader.text = if (isAr) "التطبيقات النشطة" else "Active Apps"
         appsHeader.textSize = 10.5f
         appsHeader.letterSpacing = 0.08f
@@ -183,25 +258,21 @@ class GlassVolumePanelView @JvmOverloads constructor(
         appsRow.visibility = View.GONE
         cardContainer.addView(appsRow)
 
-        // Compact quick controls tucked gently underneath when expanded
+        // Quick controls row in expanded card
         bottomControlsRow.orientation = LinearLayout.HORIZONTAL
         bottomControlsRow.gravity = Gravity.CENTER
-        bottomControlsRow.setPadding(0, dp(10), 0, 0)
-        bottomControlsRow.visibility = View.GONE
+        bottomControlsRow.setPadding(0, dp(12), 0, 0)
 
-        styleCircleButton(ringerButton, "🔔", active = false)
-        styleCircleButton(dndButton, "☾", active = false)
-        styleCircleButton(expandButton, "⋯", active = false)
-
-        val btnLp = LinearLayout.LayoutParams(dp(38), dp(38)).apply {
+        val btnLp = LinearLayout.LayoutParams(dp(48), dp(34)).apply {
             marginStart = dp(6)
             marginEnd = dp(6)
         }
-        bottomControlsRow.addView(ringerButton, btnLp)
-        bottomControlsRow.addView(dndButton, LinearLayout.LayoutParams(btnLp))
-        bottomControlsRow.addView(expandButton, LinearLayout.LayoutParams(btnLp))
+        bottomControlsRow.addView(expandedRingerBtn, btnLp)
+        bottomControlsRow.addView(expandedDndBtn, LinearLayout.LayoutParams(btnLp))
+        bottomControlsRow.addView(collapseBtn, LinearLayout.LayoutParams(btnLp))
 
         cardContainer.addView(bottomControlsRow)
+        cardContainer.visibility = View.GONE
 
         addView(
             cardContainer,
@@ -209,25 +280,20 @@ class GlassVolumePanelView @JvmOverloads constructor(
         )
     }
 
-    private fun styleCircleButton(button: TextView, symbol: String, active: Boolean) {
-        button.text = symbol
-        button.textSize = 15f
-        button.gravity = Gravity.CENTER
-        button.setTextColor(if (active) Color.rgb(20, 20, 24) else Color.WHITE)
-        button.background = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            if (active) {
-                setColor(Color.WHITE)
-            } else {
-                setColor(Color.argb(72, 42, 42, 48))
-                setStroke(dp(1), Color.argb(115, 255, 255, 255))
+    private fun bindListeners() {
+        compactPill.onLevelChanged = { level, fromUser ->
+            if (fromUser) {
+                streamLevels[activeStream] = level
+                pillForStream(activeStream).setLevel(level, animate = false)
+                scheduleDismiss()
+                onStreamVolumeChange?.invoke(activeStream, level)
             }
         }
-        button.isClickable = true
-        button.isFocusable = true
-    }
+        compactPill.onInteractionChanged = { active ->
+            interacting = active
+            if (active) cancelDismiss() else scheduleDismiss()
+        }
 
-    private fun bindListeners() {
         val pills = listOf(
             mediaPill to AudioManager.STREAM_MUSIC,
             ringPill to AudioManager.STREAM_RING,
@@ -237,6 +303,10 @@ class GlassVolumePanelView @JvmOverloads constructor(
         pills.forEach { (pill, streamType) ->
             pill.onLevelChanged = { level, fromUser ->
                 if (fromUser) {
+                    streamLevels[streamType] = level
+                    if (streamType == activeStream) {
+                        compactPill.setLevel(level, animate = false)
+                    }
                     scheduleDismiss()
                     onStreamVolumeChange?.invoke(streamType, level)
                 }
@@ -247,9 +317,9 @@ class GlassVolumePanelView @JvmOverloads constructor(
             }
         }
 
-        ringerButton.setOnClickListener {
-            bounceView(it)
-            if (config.hapticsEnabled) it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        val ringerClick = OnClickListener { v ->
+            bounceView(v)
+            if (config.hapticsEnabled) v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
             val nextMode = when (ringerMode) {
                 AudioManager.RINGER_MODE_NORMAL -> AudioManager.RINGER_MODE_VIBRATE
                 AudioManager.RINGER_MODE_VIBRATE -> AudioManager.RINGER_MODE_SILENT
@@ -259,18 +329,28 @@ class GlassVolumePanelView @JvmOverloads constructor(
             onRingerModeChange?.invoke(nextMode)
             scheduleDismiss()
         }
+        compactRingerBtn.setOnClickListener(ringerClick)
+        expandedRingerBtn.setOnClickListener(ringerClick)
 
-        dndButton.setOnClickListener {
-            bounceView(it)
-            if (config.hapticsEnabled) it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        val dndClick = OnClickListener { v ->
+            bounceView(v)
+            if (config.hapticsEnabled) v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
             setDndEnabled(!dndEnabled)
             onDndToggle?.invoke()
             scheduleDismiss()
         }
+        compactDndBtn.setOnClickListener(dndClick)
+        expandedDndBtn.setOnClickListener(dndClick)
 
-        expandButton.setOnClickListener {
+        compactMoreBtn.setOnClickListener {
             bounceView(it)
-            toggleExpanded()
+            if (config.hapticsEnabled) it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            toggleExpanded(true)
+        }
+        collapseBtn.setOnClickListener {
+            bounceView(it)
+            if (config.hapticsEnabled) it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            toggleExpanded(false)
         }
     }
 
@@ -286,13 +366,51 @@ class GlassVolumePanelView @JvmOverloads constructor(
             }
         }
 
-        (listOf(mediaPill, ringPill, notifPill, alarmPill) + appPills).forEach { pill ->
+        (listOf(compactPill, mediaPill, ringPill, notifPill, alarmPill) + appPills).forEach { pill ->
             pill.springStiffness = c.stiffness
             pill.springDamping = c.dampingRatio
             pill.elasticStretchEnabled = c.elasticStretch
             pill.specularShimmerEnabled = c.specularShimmer
             pill.hapticsEnabled = c.hapticsEnabled
             pill.glassOpacityPercent = c.opacityPercent
+        }
+        listOf(
+            compactMoreBtn, compactRingerBtn, compactDndBtn,
+            expandedRingerBtn, expandedDndBtn, collapseBtn
+        ).forEach { btn ->
+            btn.opacityPercent = c.opacityPercent
+            btn.invalidate()
+        }
+    }
+
+    fun setActiveStream(streamType: Int) {
+        activeStream = when (streamType) {
+            AudioManager.STREAM_RING,
+            AudioManager.STREAM_NOTIFICATION,
+            AudioManager.STREAM_ALARM,
+            AudioManager.STREAM_MUSIC -> streamType
+            else -> AudioManager.STREAM_MUSIC
+        }
+        syncCompactFromActiveStream(animate = true)
+    }
+
+    fun updateSingleStreamLevel(streamType: Int, level: Int, maxLevel: Int? = null, animate: Boolean = true) {
+        val normalized = when (streamType) {
+            AudioManager.STREAM_RING,
+            AudioManager.STREAM_NOTIFICATION,
+            AudioManager.STREAM_ALARM,
+            AudioManager.STREAM_MUSIC -> streamType
+            else -> return
+        }
+        if (maxLevel != null && maxLevel > 0) {
+            streamMaxes[normalized] = maxLevel
+        }
+        streamLevels[normalized] = level
+        val pill = pillForStream(normalized)
+        maxLevel?.takeIf { it > 0 }?.let { pill.maxLevel = it }
+        pill.setLevel(level, animate = animate)
+        if (normalized == activeStream) {
+            syncCompactFromActiveStream(animate = animate)
         }
     }
 
@@ -302,6 +420,15 @@ class GlassVolumePanelView @JvmOverloads constructor(
         notif: Int, notifMax: Int,
         alarm: Int, alarmMax: Int
     ) {
+        streamLevels[AudioManager.STREAM_MUSIC] = media
+        streamMaxes[AudioManager.STREAM_MUSIC] = mediaMax
+        streamLevels[AudioManager.STREAM_RING] = ring
+        streamMaxes[AudioManager.STREAM_RING] = ringMax
+        streamLevels[AudioManager.STREAM_NOTIFICATION] = notif
+        streamMaxes[AudioManager.STREAM_NOTIFICATION] = notifMax
+        streamLevels[AudioManager.STREAM_ALARM] = alarm
+        streamMaxes[AudioManager.STREAM_ALARM] = alarmMax
+
         mediaPill.maxLevel = mediaMax
         mediaPill.setLevel(media, animate = true)
         ringPill.maxLevel = ringMax
@@ -310,21 +437,44 @@ class GlassVolumePanelView @JvmOverloads constructor(
         notifPill.setLevel(notif, animate = true)
         alarmPill.maxLevel = alarmMax
         alarmPill.setLevel(alarm, animate = true)
+
+        syncCompactFromActiveStream(animate = true)
+    }
+
+    private fun syncCompactFromActiveStream(animate: Boolean) {
+        compactPill.iconType = when (activeStream) {
+            AudioManager.STREAM_RING -> SpringVolumePill.IconType.RING
+            AudioManager.STREAM_NOTIFICATION -> SpringVolumePill.IconType.NOTIF
+            AudioManager.STREAM_ALARM -> SpringVolumePill.IconType.ALARM
+            else -> SpringVolumePill.IconType.MEDIA
+        }
+        compactPill.maxLevel = streamMaxes[activeStream] ?: 15
+        compactPill.setLevel(streamLevels[activeStream] ?: 0, animate = animate)
+    }
+
+    private fun pillForStream(streamType: Int): SpringVolumePill = when (streamType) {
+        AudioManager.STREAM_RING -> ringPill
+        AudioManager.STREAM_NOTIFICATION -> notifPill
+        AudioManager.STREAM_ALARM -> alarmPill
+        else -> mediaPill
     }
 
     fun setRingerMode(mode: Int) {
         ringerMode = mode
-        val symbol = when (mode) {
-            AudioManager.RINGER_MODE_VIBRATE -> "〰"
-            AudioManager.RINGER_MODE_SILENT -> "🔕"
-            else -> "🔔"
+        val icon = when (mode) {
+            AudioManager.RINGER_MODE_VIBRATE -> GlassActionButton.Icon.VIBRATE
+            AudioManager.RINGER_MODE_SILENT -> GlassActionButton.Icon.BELL_OFF
+            else -> GlassActionButton.Icon.BELL
         }
-        styleCircleButton(ringerButton, symbol, active = mode != AudioManager.RINGER_MODE_NORMAL)
+        val active = mode != AudioManager.RINGER_MODE_NORMAL
+        compactRingerBtn.setIconState(icon, active)
+        expandedRingerBtn.setIconState(icon, active)
     }
 
     fun setDndEnabled(enabled: Boolean) {
         dndEnabled = enabled
-        styleCircleButton(dndButton, "☾", active = enabled)
+        compactDndBtn.setIconState(GlassActionButton.Icon.MOON, enabled)
+        expandedDndBtn.setIconState(GlassActionButton.Icon.MOON, enabled)
     }
 
     fun setActiveApps(apps: List<AppVolumeItem>) {
@@ -368,34 +518,66 @@ class GlassVolumePanelView @JvmOverloads constructor(
             )
             appPills.add(pill)
         }
+        if (isExpanded && appPills.isNotEmpty() && config.perAppVolume) {
+            appsHeader.visibility = View.VISIBLE
+            appsRow.visibility = View.VISIBLE
+        }
     }
 
-    fun toggleExpanded(forceShowExtras: Boolean? = null) {
-        val next = forceShowExtras ?: !showExtras
-        showExtras = next
-        if (showExtras) {
-            bottomControlsRow.visibility = View.VISIBLE
-            bounceView(bottomControlsRow)
-            if (appPills.isNotEmpty() && config.perAppVolume) {
-                appsHeader.visibility = View.VISIBLE
-                appsRow.visibility = View.VISIBLE
-                appPills.forEachIndexed { i, p ->
-                    p.postDelayed({ p.playEntrancePulse() }, (i * 55).toLong())
-                }
-            }
+    fun toggleExpanded(forceExpanded: Boolean? = null) {
+        val next = forceExpanded ?: !isExpanded
+        if (next == isExpanded) return
+        isExpanded = next
+        updateModeVisibility(animate = true)
+        scheduleDismiss()
+    }
+
+    fun resetToCompact() {
+        isExpanded = false
+        updateModeVisibility(animate = false)
+    }
+
+    private fun updateModeVisibility(animate: Boolean) {
+        val showView: View = if (isExpanded) cardContainer else compactColumn
+        val hideView: View = if (isExpanded) compactColumn else cardContainer
+
+        if (isExpanded && appPills.isNotEmpty() && config.perAppVolume) {
+            appsHeader.visibility = View.VISIBLE
+            appsRow.visibility = View.VISIBLE
         } else {
-            bottomControlsRow.visibility = View.GONE
             appsHeader.visibility = View.GONE
             appsRow.visibility = View.GONE
         }
-        cardContainer.scaleX = 0.96f
-        cardContainer.scaleY = 0.96f
-        cardContainer.animate()
+
+        if (!animate) {
+            hideView.visibility = View.GONE
+            showView.visibility = View.VISIBLE
+            showView.alpha = 1f
+            showView.scaleX = 1f
+            showView.scaleY = 1f
+            return
+        }
+
+        hideView.visibility = View.GONE
+        showView.visibility = View.VISIBLE
+        showView.alpha = 0.25f
+        showView.scaleX = 0.88f
+        showView.scaleY = 0.90f
+        showView.animate()
+            .alpha(1f)
             .scaleX(1f)
             .scaleY(1f)
-            .setDuration(220)
-            .setInterpolator(OvershootInterpolator(1.1f))
+            .setDuration(230)
+            .setInterpolator(OvershootInterpolator(1.08f))
             .start()
+
+        if (isExpanded) {
+            listOf(mediaPill, ringPill, notifPill, alarmPill).forEachIndexed { i, pill ->
+                pill.postDelayed({ pill.playEntrancePulse() }, (i * 28).toLong())
+            }
+        } else {
+            compactPill.playEntrancePulse()
+        }
     }
 
     fun animateIn() {
@@ -411,8 +593,12 @@ class GlassVolumePanelView @JvmOverloads constructor(
         scaleXSpring.animateToFinalPosition(1f)
         scaleYSpring.animateToFinalPosition(1f)
 
-        listOf(mediaPill, ringPill, notifPill, alarmPill).forEachIndexed { i, pill ->
-            pill.postDelayed({ pill.playEntrancePulse() }, (i * 32).toLong())
+        if (isExpanded) {
+            listOf(mediaPill, ringPill, notifPill, alarmPill).forEachIndexed { i, pill ->
+                pill.postDelayed({ pill.playEntrancePulse() }, (i * 32).toLong())
+            }
+        } else {
+            compactPill.postDelayed({ compactPill.playEntrancePulse() }, 24L)
         }
         scheduleDismiss()
     }
@@ -452,8 +638,142 @@ class GlassVolumePanelView @JvmOverloads constructor(
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     /**
-     * Liquid Glass outer container with bright white top-left/top rim refraction
-     * matching the reference video.
+     * Rounded glass pill action button with crisp vector-drawn icons
+     * matching the reference compact screenshot.
+     */
+    private class GlassActionButton(
+        context: Context,
+        private var icon: Icon
+    ) : View(context) {
+
+        enum class Icon { MORE, COLLAPSE, BELL, BELL_OFF, VIBRATE, MOON }
+
+        var opacityPercent: Int = 78
+        private var active: Boolean = false
+
+        private val rect = RectF()
+        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 1.2f * resources.displayMetrics.density
+        }
+        private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+        private val path = Path()
+
+        init {
+            isClickable = true
+            isFocusable = true
+        }
+
+        fun setIconState(nextIcon: Icon, isActive: Boolean) {
+            icon = nextIcon
+            active = isActive
+            invalidate()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val d = resources.displayMetrics.density
+            val inset = rimPaint.strokeWidth / 2f + 0.5f
+            rect.set(inset, inset, width - inset, height - inset)
+            val corner = rect.height() / 2f
+
+            if (active && icon == Icon.MOON) {
+                fillPaint.shader = null
+                fillPaint.color = Color.argb(245, 250, 250, 255)
+            } else {
+                val alpha = (opacityPercent * 1.9f).toInt().coerceIn(85, 220)
+                fillPaint.shader = LinearGradient(
+                    0f, rect.top, 0f, rect.bottom,
+                    intArrayOf(
+                        Color.argb((alpha * 0.65f).toInt(), 90, 90, 96),
+                        Color.argb((alpha * 0.85f).toInt(), 28, 28, 32),
+                        Color.argb(alpha, 10, 10, 12)
+                    ),
+                    floatArrayOf(0f, 0.45f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+            }
+            canvas.drawRoundRect(rect, corner, corner, fillPaint)
+
+            rimPaint.shader = LinearGradient(
+                rect.left, rect.top, rect.right, rect.bottom,
+                intArrayOf(
+                    Color.argb(230, 255, 255, 255),
+                    Color.argb(110, 255, 255, 255),
+                    Color.argb(65, 255, 255, 255),
+                    Color.argb(175, 255, 255, 255)
+                ),
+                floatArrayOf(0f, 0.35f, 0.68f, 1f),
+                Shader.TileMode.CLAMP
+            )
+            canvas.drawRoundRect(rect, corner, corner, rimPaint)
+
+            val cx = width / 2f
+            val cy = height / 2f
+            val fg = if (active && icon == Icon.MOON) Color.rgb(20, 20, 24) else Color.WHITE
+            iconPaint.color = fg
+
+            when (icon) {
+                Icon.MORE -> {
+                    iconPaint.style = Paint.Style.FILL
+                    val r = 1.9f * d
+                    val gap = 6.2f * d
+                    canvas.drawCircle(cx - gap, cy, r, iconPaint)
+                    canvas.drawCircle(cx, cy, r, iconPaint)
+                    canvas.drawCircle(cx + gap, cy, r, iconPaint)
+                }
+                Icon.COLLAPSE -> {
+                    iconPaint.style = Paint.Style.STROKE
+                    iconPaint.strokeWidth = 2f * d
+                    val s = 4.5f * d
+                    path.reset()
+                    path.moveTo(cx - s * 0.5f, cy - s)
+                    path.lineTo(cx + s * 0.6f, cy)
+                    path.lineTo(cx - s * 0.5f, cy + s)
+                    canvas.drawPath(path, iconPaint)
+                }
+                Icon.BELL, Icon.BELL_OFF, Icon.VIBRATE -> {
+                    iconPaint.style = Paint.Style.FILL
+                    path.reset()
+                    path.moveTo(cx - 6.5f * d, cy + 3.5f * d)
+                    path.lineTo(cx - 4.8f * d, cy - 1.2f * d)
+                    path.quadTo(cx - 4.4f * d, cy - 6.5f * d, cx, cy - 6.5f * d)
+                    path.quadTo(cx + 4.4f * d, cy - 6.5f * d, cx + 4.8f * d, cy - 1.2f * d)
+                    path.lineTo(cx + 6.5f * d, cy + 3.5f * d)
+                    path.close()
+                    canvas.drawPath(path, iconPaint)
+                    canvas.drawCircle(cx, cy + 5.6f * d, 1.9f * d, iconPaint)
+
+                    if (icon == Icon.BELL_OFF) {
+                        iconPaint.style = Paint.Style.STROKE
+                        iconPaint.strokeWidth = 1.9f * d
+                        canvas.drawLine(cx - 7.5f * d, cy - 6.5f * d, cx + 7.5f * d, cy + 6.5f * d, iconPaint)
+                    } else if (icon == Icon.VIBRATE) {
+                        iconPaint.style = Paint.Style.STROKE
+                        iconPaint.strokeWidth = 1.6f * d
+                        canvas.drawLine(cx - 8.5f * d, cy - 3.5f * d, cx - 8.5f * d, cy + 2.5f * d, iconPaint)
+                        canvas.drawLine(cx + 8.5f * d, cy - 3.5f * d, cx + 8.5f * d, cy + 2.5f * d, iconPaint)
+                    }
+                }
+                Icon.MOON -> {
+                    iconPaint.style = Paint.Style.FILL
+                    val outerR = 7.2f * d
+                    val innerR = 6.1f * d
+                    path.reset()
+                    path.fillType = Path.FillType.EVEN_ODD
+                    path.addCircle(cx, cy, outerR, Path.Direction.CW)
+                    path.addCircle(cx + 3.4f * d, cy - 2.3f * d, innerR, Path.Direction.CW)
+                    canvas.drawPath(path, iconPaint)
+                }
+            }
+        }
+    }
+
+    /**
+     * Liquid Glass outer container with bright white top-left/top rim refraction.
      */
     private class GlassOuterCard(context: Context) : LinearLayout(context) {
         var opacityPercent: Int = 78
@@ -487,7 +807,6 @@ class GlassVolumePanelView @JvmOverloads constructor(
             )
             canvas.drawRoundRect(rect, corner, corner, fillPaint)
 
-            // Crisp bright white specular glass rim border
             rimPaint.shader = LinearGradient(
                 rect.left, rect.top, rect.right, rect.bottom,
                 intArrayOf(

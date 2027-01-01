@@ -367,8 +367,7 @@ class MainActivity : AppCompatActivity() {
             ).apply {
                 text = getString(R.string.btn_reset_crash_guard)
                 setOnClickListener {
-                    CrashGuard.reset()
-                    toast(getString(R.string.toast_crash_reset))
+                    resetCrashGuard()
                 }
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                 marginEnd = dp(6)
@@ -396,6 +395,27 @@ class MainActivity : AppCompatActivity() {
             }.getOrDefault(false)
             runOnUiThread {
                 if (!ok) toast(getString(R.string.toast_root_failed))
+            }
+        }.start()
+    }
+
+    private fun resetCrashGuard() {
+        Thread {
+            val ok = runCatching {
+                val proc = Runtime.getRuntime().exec(
+                    arrayOf("su", "-c", "rm -f ${CrashGuard.CRASH_FILE_PATH}")
+                )
+                proc.waitFor() == 0
+            }.getOrDefault(false)
+            if (!ok) {
+                CrashGuard.reset()
+            }
+            runOnUiThread {
+                toast(
+                    getString(
+                        if (ok) R.string.toast_crash_reset else R.string.toast_root_failed
+                    )
+                )
             }
         }.start()
     }

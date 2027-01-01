@@ -32,6 +32,7 @@ import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import dev.hakim.glassvolume.config.AnimationPreset
+import dev.hakim.glassvolume.config.ExpandAnimationStyle
 import dev.hakim.glassvolume.config.PanelSide
 import dev.hakim.glassvolume.config.VolumeConfig
 import dev.hakim.glassvolume.ui.GlassVolumePanelView
@@ -442,6 +443,33 @@ class MainActivity : Activity() {
             addView(presetGroup, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = dp(12)
             })
+
+            addDivider(this)
+            addView(TextView(this@MainActivity).apply {
+                text = getString(R.string.label_expand_style)
+                textSize = 13.5f
+                typeface = pixelTypeface(true)
+                setTextColor(color(R.color.text_primary))
+                setPadding(0, dp(2), 0, dp(2))
+            })
+            addView(TextView(this@MainActivity).apply {
+                text = if (isAr) "اختر حركة التوسّع والطي وجرّبها مباشرة" else "Pick the open/close motion and preview live"
+                textSize = 10.5f
+                typeface = pixelTypeface(false)
+                setTextColor(color(R.color.text_secondary))
+                setPadding(0, 0, 0, dp(8))
+            })
+            addView(
+                buildExpandStylePicker(config.expandStyle) { style ->
+                    updateConfig { it.copy(expandStyle = style) }
+                    previewPanel.visibility = View.VISIBLE
+                    previewPanel.toggleExpanded()
+                },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(6)
+                }
+            )
+            addDivider(this)
 
             stiffnessControl = addSliderRow(
                 this,
@@ -966,6 +994,82 @@ class MainActivity : Activity() {
                 onClick()
             }
         }
+    }
+
+    private fun buildExpandStylePicker(
+        selected: ExpandAnimationStyle,
+        onSelect: (ExpandAnimationStyle) -> Unit
+    ): LinearLayout {
+        val items = listOf(
+            ExpandAnimationStyle.MORPH to getString(R.string.expand_style_morph),
+            ExpandAnimationStyle.CASCADE to getString(R.string.expand_style_cascade),
+            ExpandAnimationStyle.POP to getString(R.string.expand_style_pop),
+            ExpandAnimationStyle.CURTAIN to getString(R.string.expand_style_curtain),
+            ExpandAnimationStyle.SLIDE to getString(R.string.expand_style_slide)
+        )
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        val buttons = mutableListOf<Pair<ExpandAnimationStyle, Button>>()
+
+        fun refresh(active: ExpandAnimationStyle) {
+            buttons.forEach { (style, btn) ->
+                val isSel = style == active
+                btn.setTextColor(if (isSel) Color.rgb(12, 13, 24) else color(R.color.text_secondary))
+                btn.typeface = pixelTypeface(isSel)
+                btn.background = createPillRipple(
+                    fillDrawable = if (isSel) {
+                        GradientDrawable().apply {
+                            cornerRadius = dp(12).toFloat()
+                            setColor(Color.WHITE)
+                        }
+                    } else {
+                        GradientDrawable().apply {
+                            cornerRadius = dp(12).toFloat()
+                            setColor(Color.argb(140, 8, 9, 16))
+                            setStroke(dp(1), Color.argb(28, 255, 255, 255))
+                        }
+                    },
+                    radiusDp = 12
+                )
+            }
+        }
+
+        fun makeRow(rowItems: List<Pair<ExpandAnimationStyle, String>>): LinearLayout {
+            return LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                rowItems.forEachIndexed { idx, (style, label) ->
+                    val btn = Button(this@MainActivity).apply {
+                        text = label
+                        isAllCaps = false
+                        textSize = 11.5f
+                        minHeight = dp(38)
+                        stateListAnimator = null
+                        setPadding(dp(8), dp(6), dp(8), dp(6))
+                        setOnClickListener {
+                            if (config.hapticsEnabled) it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            refresh(style)
+                            onSelect(style)
+                        }
+                    }
+                    buttons.add(style to btn)
+                    addView(btn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        if (idx > 0) marginStart = dp(4)
+                        if (idx < rowItems.lastIndex) marginEnd = dp(4)
+                    })
+                }
+            }
+        }
+
+        container.addView(makeRow(items.take(3)))
+        container.addView(
+            makeRow(items.drop(3)),
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(8)
+            }
+        )
+        refresh(selected)
+        return container
     }
 
     private fun <T> buildSegmentedControl(

@@ -38,7 +38,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var previewPanel: GlassVolumePanelView
 
     /** Hooked by LSPosed to return true once loaded inside SystemUI. */
-    fun isModuleActive(): Boolean = false
+    fun isModuleActive(): Boolean =
+        System.getProperty("dev.hakim.glassvolume.xposed") == "true"
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

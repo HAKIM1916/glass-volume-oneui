@@ -3,9 +3,14 @@
 ## Current State
 - Standalone Android + LSPosed module (`dev.hakim.glassvolume`) written from scratch in Kotlin.
 - Targets Samsung Galaxy S23 (`SM-S911B`), One UI 9 (Android 17), temporary root + LSPosed (`com.android.systemui` scope).
-- Current version: **`v1.2.6` (`versionCode = 127`)**, built and published automatically via GitHub Actions (`.github/workflows/build.yml`).
+- Current version: **`v1.2.7` (`versionCode = 128`)**, built and published automatically via GitHub Actions (`.github/workflows/build.yml`).
 
 ## Completed
+- **v1.2.7:**
+  - Fixed root causes uncovered by `v1.2.6` screen recording, Gallery screenshot (`Screenshot_20270101_193553_Gallery.jpg`), and Vector logs:
+    - **Eliminated double-image ghosting & S-curve border warp on expand/collapse (`GlassVolumePanelView.kt`, `VolumeHookEntry.kt`):** Kept `compactColumn` and `cardContainer` at stable overlay bounds (`View.INVISIBLE` instead of `View.GONE`) using a reflection-guarded `ViewTreeObserver.OnComputeInternalInsetsListener` (`TOUCHABLE_INSETS_REGION`) paired with `FLAG_NOT_TOUCH_MODAL`. The `WindowManager` `TYPE_VOLUME_OVERLAY` surface no longer resizes between compact (`~78dp`) and expanded (`~280dp`) mid-animation, preventing `BLASTBufferQueue` race conditions and `compactColumn` coordinate jumps.
+    - **Removed dead/blank alpha frame during morph (`GlassVolumePanelView.kt`):** Tightened handoff windows (`compactAlpha: 0.00–0.26`, `cardAlpha: 0.16–0.42`, `cardContainer.scaleX: 0.56–1.00`) to eliminate the `p = 0.22–0.24` gap where both views were invisible.
+    - **Fixed R8 constant-folding of `isModuleActive()` (`MainActivity.kt`):** Switched `fun isModuleActive(): Boolean = false` to read `System.getProperty("dev.hakim.glassvolume.xposed") == "true"` so R8 (`proguard-android-optimize.txt`) cannot fold the call sites to `false` before LSPosed hooks the method.
 - **v1.2.6:**
   - Fixed root causes uncovered by device diagnostics (`SM-S911B`, Android 17 SDK 37, `CP2A.260605.016.S911BXXUAGZIF`) and Vector logs:
     - Added process-wide `AtomicBoolean` guards (`systemUiHooked`, `selfHooked`) in `VolumeHookEntry.kt` because Vector invoked `handleLoadPackage` twice in the same `com.android.systemui` process (`PID 19331`), double-hooking `Dialog.show`, `WMG.addView`, `WMG.updateViewLayout`, and `AudioManager.setVolumeController`.
@@ -77,8 +82,8 @@
 - **v1.1.0–v1.1.5:** Liquid Bezier wave + sparkle particles, compact single-pill mode, R8 shrinking (~2.15 MB), `VOLUME_CHANGED_ACTION` receiver, version-scoped `CrashGuard`, Zygote Looper NPE fix, One UI 9 `VolumePanelWindow` interception, direct `sdkmanager` API 35 CI workflow.
 
 ## Next Suggested Steps on Device
-1. Install `GlassVolume-OneUI-v1.1.9.apk` from GitHub Releases and verify LSPosed scope `com.android.systemui`.
-2. Tap **Restart SystemUI** inside the app (CrashGuard is version-scoped so upgrading to `119` automatically resets prior faults).
+1. Install `GlassVolume-OneUI-v1.2.7.apk` from GitHub Releases and verify LSPosed scope `com.android.systemui`.
+2. Tap **Restart SystemUI** inside the app (CrashGuard is version-scoped so upgrading to `128` automatically resets prior faults).
 3. Test rapid expand/collapse transitions (including tapping mid-animation) and verify zero overlap or protruding borders.
 4. Test repeated Volume Up / Down presses (including at `0` and max) across different apps to confirm Samsung's stock panel never flashes on top.
 5. If any One UI 9 build still leaks a stock window, copy the **Diagnostics Report** and check LSPosed logs for `GlassVolumeOneUI: Intercepted` / `Suppressed WMG.updateViewLayout`.

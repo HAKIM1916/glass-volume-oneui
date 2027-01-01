@@ -771,6 +771,7 @@ class VolumeHookEntry : IXposedHookLoadPackage {
         val blurAvailable = runCatching { wm.isCrossWindowBlurEnabled }.getOrDefault(false)
         val useBlur = config.blurRadiusPx > 0 && blurAvailable
         val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
             WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
             (if (useBlur) WindowManager.LayoutParams.FLAG_BLUR_BEHIND else 0)

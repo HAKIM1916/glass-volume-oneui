@@ -173,6 +173,15 @@ class GlassVolumePanelView @JvmOverloads constructor(
     private val dismissInterpolator = PathInterpolator(0.38f, 0.0f, 0.78f, 0.18f)
     private val pendingTransitionRunnables = mutableListOf<Runnable>()
 
+    // Stable overlay bounds: keep cardContainer INVISIBLE (instead of GONE) when collapsed
+    // once OnComputeInternalInsetsListener is active so WindowManager never resizes the
+    // BLASTBufferQueue surface during expand/collapse (eliminates ghosting & S-curve tearing).
+    private var internalInsetsListenerProxy: Any? = null
+    private var useStableOverlayBounds: Boolean = false
+    private val touchableRect = android.graphics.Rect()
+    private var setTouchableInsetsMethod: java.lang.reflect.Method? = null
+    private var touchableRegionField: java.lang.reflect.Field? = null
+
     init {
         clipChildren = false
         clipToPadding = false
@@ -649,10 +658,83 @@ class GlassVolumePanelView @JvmOverloads constructor(
         scaleYSpring.cancel()
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        attachInternalInsetsListener()
+        if (useStableOverlayBounds && !isExpanded && cardContainer.visibility == View.GONE) {
+            cardContainer.visibility = View.INVISIBLE
+            cardContainer.alpha = 0f
+        }
+    }
+
     override fun onDetachedFromWindow() {
+        detachInternalInsetsListener()
         cancelPanelAnimations()
         interactingViews.clear()
         super.onDetachedFromWindow()
+    }
+
+    private fun attachInternalInsetsListener() {
+        if (internalInsetsListenerProxy != null) return
+        val attached = runCatching {
+            val vto = viewTreeObserver
+            if (!vto.isAlive) return@runCatching false
+            val listenerClass = Class.forName("android.view.ViewTreeObserver\$OnComputeInternalInsetsListener")
+            val infoClass = Class.forName("android.view.ViewTreeObserver\$InternalInsetsInfo")
+            val touchableInsetsRegion = infoClass.getField("TOUCHABLE_INSETS_REGION").getInt(null)
+            val setInsets = infoClass.getMethod("setTouchableInsets", Int::class.javaPrimitiveType)
+            val regionField = infoClass.getField("touchableRegion")
+            setTouchableInsetsMethod = setInsets
+            touchableRegionField = regionField
+
+            val proxy = java.lang.reflect.Proxy.newProxyInstance(
+                listenerClass.classLoader,
+                arrayOf(listenerClass)
+            ) { _, method, args ->
+                if (method.name == "onComputeInternalInsets" && args != null && args.isNotEmpty()) {
+                    val info = args[0] ?: return@newProxyInstance null
+                    runCatching {
+                        setInsets.invoke(info, touchableInsetsRegion)
+                        val region = regionField.get(info) as? android.graphics.Region
+                        val target: View = if (isExpanded || morphProgress > 0.20f) cardContainer else compactColumn
+                        if (target.width > 0 && target.height > 0) {
+                            val pad = dp(4)
+                            touchableRect.set(
+                                (target.left - pad).coerceAtLeast(0),
+                                (target.top - pad).coerceAtLeast(0),
+                                (target.right + pad).coerceAtMost(width),
+                                (target.bottom + pad).coerceAtMost(height)
+                            )
+                            region?.set(touchableRect)
+                        } else {
+                            region?.setEmpty()
+                        }
+                    }
+                }
+                null
+            }
+
+            val addMethod = vto.javaClass.getMethod("addOnComputeInternalInsetsListener", listenerClass)
+            addMethod.invoke(vto, proxy)
+            internalInsetsListenerProxy = proxy
+            true
+        }.getOrDefault(false)
+        useStableOverlayBounds = attached
+    }
+
+    private fun detachInternalInsetsListener() {
+        val proxy = internalInsetsListenerProxy ?: return
+        internalInsetsListenerProxy = null
+        runCatching {
+            val vto = viewTreeObserver
+            if (vto.isAlive) {
+                val listenerClass = Class.forName("android.view.ViewTreeObserver\$OnComputeInternalInsetsListener")
+                val removeMethod = vto.javaClass.getMethod("removeOnComputeInternalInsetsListener", listenerClass)
+                removeMethod.invoke(vto, proxy)
+            }
+        }
+        setTouchableInsetsMethod = null
+        touchableRegionField = null
     }
 
     private fun resetChildTransforms() {
@@ -699,27 +781,26 @@ class GlassVolumePanelView @JvmOverloads constructor(
         val dir = if (config.side == PanelSide.RIGHT) 1f else -1f
         val showApps = appPills.isNotEmpty() && config.perAppVolume
 
-        // 1. Compact column fades out COMPLETELY (0.00 -> 0.22) BEFORE the expanded card appears
-        //    so two overlapping outlines or poking buttons can NEVER appear at the same time.
-        val compactAlpha = 1f - smoothstep(0f, 0.22f, p)
+        // 1. Compact column glides gently inward and fades out cleanly (0.00 -> 0.26)
+        val compactAlpha = 1f - smoothstep(0f, 0.26f, p)
         if (compactAlpha > 0.005f) {
             if (compactColumn.visibility != View.VISIBLE) compactColumn.visibility = View.VISIBLE
             compactColumn.pivotX = if (config.side == PanelSide.RIGHT) compactColumn.width.toFloat() else 0f
             compactColumn.pivotY = compactColumn.height * 0.5f
             compactColumn.alpha = compactAlpha
-            val compactT = (p / 0.24f).coerceIn(0f, 1f)
-            compactColumn.scaleX = 1f - 0.12f * compactT
-            compactColumn.scaleY = 1f - 0.06f * compactT
+            val compactT = (p / 0.26f).coerceIn(0f, 1f)
+            compactColumn.scaleX = 1f - 0.10f * compactT
+            compactColumn.scaleY = 1f - 0.05f * compactT
             compactColumn.translationX = -dir * dp(6) * compactT
         } else {
             compactColumn.alpha = 0f
             if (compactColumn.visibility == View.VISIBLE) compactColumn.visibility = View.INVISIBLE
         }
 
-        // 2. Expanded glass card fades in cleanly (0.24 -> 0.48) ONLY after compactColumn is gone,
-        //    with exact post-layout pivot anchored to the screen edge.
-        val cardAlpha = smoothstep(0.24f, 0.48f, rawP)
-        val cardT = smoothstep(0.14f, 1.0f, p)
+        // 2. Expanded glass card blooms in (0.16 -> 0.42) with zero dead/blank frame,
+        //    strictly anchored to the screen edge inside the fixed-size overlay surface.
+        val cardAlpha = smoothstep(0.16f, 0.42f, rawP)
+        val cardT = smoothstep(0.10f, 1.0f, p)
         if (cardAlpha > 0.005f) {
             if (cardContainer.visibility != View.VISIBLE) cardContainer.visibility = View.VISIBLE
             cardContainer.morphFraction = 1f
@@ -728,7 +809,7 @@ class GlassVolumePanelView @JvmOverloads constructor(
             cardContainer.alpha = cardAlpha
             // Keep peak overshoot tiny (<= 1.6%) so it fits comfortably inside the 6dp window margin
             val overshoot = (rawP - 1f).coerceIn(0f, 0.08f)
-            cardContainer.scaleX = 0.50f + 0.50f * cardT + overshoot * 0.20f
+            cardContainer.scaleX = 0.56f + 0.44f * cardT + overshoot * 0.20f
             cardContainer.scaleY = 0.92f + 0.08f * cardT + overshoot * 0.12f
             cardContainer.translationX = 0f
         } else {
@@ -781,11 +862,13 @@ class GlassVolumePanelView @JvmOverloads constructor(
 
     private fun onMorphSettled() {
         setMorphLayers(false)
+        val hiddenVis = if (useStableOverlayBounds) View.INVISIBLE else View.GONE
         val showApps = isExpanded && appPills.isNotEmpty() && config.perAppVolume
         if (isExpanded) {
             morphProgress = 1f
-            compactColumn.visibility = View.GONE
+            compactColumn.visibility = hiddenVis
             resetCompactTransforms()
+            if (useStableOverlayBounds) compactColumn.alpha = 0f
             cardContainer.visibility = View.VISIBLE
             cardContainer.alpha = 1f
             cardContainer.translationX = 0f
@@ -797,8 +880,8 @@ class GlassVolumePanelView @JvmOverloads constructor(
             appsRow.visibility = if (showApps) View.VISIBLE else View.GONE
         } else {
             morphProgress = 0f
-            cardContainer.visibility = View.GONE
-            cardContainer.alpha = 1f
+            cardContainer.visibility = hiddenVis
+            cardContainer.alpha = if (useStableOverlayBounds) 0f else 1f
             cardContainer.translationX = 0f
             cardContainer.scaleX = 1f
             cardContainer.scaleY = 1f
@@ -808,6 +891,9 @@ class GlassVolumePanelView @JvmOverloads constructor(
             appsRow.visibility = View.GONE
             compactColumn.visibility = View.VISIBLE
             resetCompactTransforms()
+        }
+        if (useStableOverlayBounds) {
+            postInvalidateOnAnimation()
         }
     }
 

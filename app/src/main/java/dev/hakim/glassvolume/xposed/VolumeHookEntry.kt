@@ -634,13 +634,27 @@ class VolumeHookEntry : IXposedHookLoadPackage {
                 wm.addView(panel, params)
                 true
             }.getOrElse { firstErr ->
-                XposedBridge.log("$TAG: TYPE_VOLUME_OVERLAY add failed (${firstErr.message}), trying TYPE_APPLICATION_OVERLAY")
+                val firstMsg = firstErr.message.orEmpty()
+                if (firstMsg.contains("already been added", ignoreCase = true)) {
+                    runCatching { wm.updateViewLayout(panel, params) }
+                    panel.cancelDismissAndShow()
+                    lastLayoutKey = layoutKey
+                    return true
+                }
+                XposedBridge.log("$TAG: TYPE_VOLUME_OVERLAY add failed ($firstMsg), trying TYPE_APPLICATION_OVERLAY")
                 params.type = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
                 runCatching {
                     wm.addView(panel, params)
                     true
                 }.getOrElse { secondErr ->
-                    XposedBridge.log("$TAG: addView fallback failed: ${secondErr.message}")
+                    val secondMsg = secondErr.message.orEmpty()
+                    if (secondMsg.contains("already been added", ignoreCase = true)) {
+                        runCatching { wm.updateViewLayout(panel, params) }
+                        panel.cancelDismissAndShow()
+                        lastLayoutKey = layoutKey
+                        return true
+                    }
+                    XposedBridge.log("$TAG: addView fallback failed: $secondMsg")
                     false
                 }
             }
@@ -668,7 +682,7 @@ class VolumeHookEntry : IXposedHookLoadPackage {
         view.translationX = 0f
         view.scaleX = 1f
         view.scaleY = 1f
-        if (view.windowToken != null) {
+        if (view.parent != null || view.windowToken != null) {
             runCatching { wm.removeView(view) }
         }
     }

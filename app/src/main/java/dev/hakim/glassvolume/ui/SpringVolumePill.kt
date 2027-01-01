@@ -149,6 +149,57 @@ class SpringVolumePill @JvmOverloads constructor(
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
     }
 
+    private val shaderMatrix = android.graphics.Matrix()
+    private var trackShader: LinearGradient? = null
+    private var topMistShader: LinearGradient? = null
+    private var borderShader: LinearGradient? = null
+    private var lastOpacityForShader: Int = -1
+
+    private fun ensureStaticShaders() {
+        if (trackShader == null || lastOpacityForShader != glassOpacityPercent) {
+            lastOpacityForShader = glassOpacityPercent
+            val bgAlpha = (glassOpacityPercent * 1.75f).toInt().coerceIn(55, 195)
+            trackShader = LinearGradient(
+                0f, 0f, 0f, 1f,
+                intArrayOf(
+                    Color.argb((bgAlpha * 0.68f).toInt(), 92, 92, 98),
+                    Color.argb((bgAlpha * 0.78f).toInt(), 36, 36, 40),
+                    Color.argb(bgAlpha, 12, 12, 14)
+                ),
+                floatArrayOf(0f, 0.38f, 1f),
+                Shader.TileMode.CLAMP
+            )
+            trackPaint.shader = trackShader
+        }
+        if (topMistShader == null) {
+            topMistShader = LinearGradient(
+                0f, 0f, 0f, 1f,
+                intArrayOf(
+                    Color.argb(95, 255, 255, 255),
+                    Color.argb(28, 255, 255, 255),
+                    Color.argb(0, 255, 255, 255)
+                ),
+                floatArrayOf(0f, 0.45f, 1f),
+                Shader.TileMode.CLAMP
+            )
+            topMistPaint.shader = topMistShader
+        }
+        if (borderShader == null) {
+            borderShader = LinearGradient(
+                0f, 0f, 0f, 1f,
+                intArrayOf(
+                    Color.argb(220, 255, 255, 255),
+                    Color.argb(105, 255, 255, 255),
+                    Color.argb(55, 255, 255, 255),
+                    Color.argb(145, 255, 255, 255)
+                ),
+                floatArrayOf(0f, 0.25f, 0.65f, 1f),
+                Shader.TileMode.CLAMP
+            )
+            borderPaint.shader = borderShader
+        }
+    }
+
     private val progressProperty = object : FloatPropertyCompat<SpringVolumePill>("visualProgress") {
         override fun getValue(view: SpringVolumePill): Float = view.visualProgress
         override fun setValue(view: SpringVolumePill, value: Float) {
@@ -440,32 +491,19 @@ class SpringVolumePill @JvmOverloads constructor(
         canvas.save()
         canvas.clipPath(clipPath)
 
-        // 1. Dark smoky frosted glass body
-        val bgAlpha = (glassOpacityPercent * 1.75f).toInt().coerceIn(55, 195)
-        trackPaint.shader = LinearGradient(
-            0f, trackRect.top, 0f, trackRect.bottom,
-            intArrayOf(
-                Color.argb((bgAlpha * 0.68f).toInt(), 92, 92, 98),
-                Color.argb((bgAlpha * 0.78f).toInt(), 36, 36, 40),
-                Color.argb(bgAlpha, 12, 12, 14)
-            ),
-            floatArrayOf(0f, 0.38f, 1f),
-            Shader.TileMode.CLAMP
-        )
+        // 1. Dark smoky frosted glass body (cached shader via Matrix)
+        ensureStaticShaders()
+        val trackH = trackRect.height().coerceAtLeast(1f)
+        shaderMatrix.setScale(1f, trackH)
+        shaderMatrix.postTranslate(0f, trackRect.top)
+        trackShader?.setLocalMatrix(shaderMatrix)
         canvas.drawRoundRect(trackRect, corner, corner, trackPaint)
 
         // 2. Soft top luminous frosted arch sheen (signature look from reference)
-        val sheenEnd = trackRect.top + trackRect.height() * 0.40f
-        topMistPaint.shader = LinearGradient(
-            0f, trackRect.top, 0f, sheenEnd,
-            intArrayOf(
-                Color.argb(95, 255, 255, 255),
-                Color.argb(28, 255, 255, 255),
-                Color.argb(0, 255, 255, 255)
-            ),
-            floatArrayOf(0f, 0.45f, 1f),
-            Shader.TileMode.CLAMP
-        )
+        val sheenEnd = trackRect.top + trackH * 0.40f
+        shaderMatrix.setScale(1f, (sheenEnd - trackRect.top).coerceAtLeast(1f))
+        shaderMatrix.postTranslate(0f, trackRect.top)
+        topMistShader?.setLocalMatrix(shaderMatrix)
         canvas.drawRect(trackRect.left, trackRect.top, trackRect.right, sheenEnd, topMistPaint)
 
         // 3. Organic liquid wave fill rising from bottom
@@ -576,18 +614,10 @@ class SpringVolumePill @JvmOverloads constructor(
 
         canvas.restore()
 
-        // 8. Crisp specular glass rim stroke (brightest at top & bottom arches)
-        borderPaint.shader = LinearGradient(
-            0f, trackRect.top, 0f, trackRect.bottom,
-            intArrayOf(
-                Color.argb(220, 255, 255, 255),
-                Color.argb(105, 255, 255, 255),
-                Color.argb(55, 255, 255, 255),
-                Color.argb(145, 255, 255, 255)
-            ),
-            floatArrayOf(0f, 0.25f, 0.65f, 1f),
-            Shader.TileMode.CLAMP
-        )
+        // 8. Crisp specular glass rim stroke (cached shader via Matrix)
+        shaderMatrix.setScale(1f, trackH)
+        shaderMatrix.postTranslate(0f, trackRect.top)
+        borderShader?.setLocalMatrix(shaderMatrix)
         canvas.drawRoundRect(trackRect, corner, corner, borderPaint)
     }
 

@@ -3,9 +3,17 @@
 ## Current State
 - Standalone Android + LSPosed module (`dev.hakim.glassvolume`) written from scratch in Kotlin.
 - Targets Samsung Galaxy S23 (`SM-S911B`), One UI 9 (Android 17), temporary root + LSPosed (`com.android.systemui` scope).
-- Current version: **`v1.2.4` (`versionCode = 125`)**, built and published automatically via GitHub Actions (`.github/workflows/build.yml`).
+- Current version: **`v1.2.5` (`versionCode = 126`)**, built and published automatically via GitHub Actions (`.github/workflows/build.yml`).
 
 ## Completed
+- **v1.2.5:**
+  - Fixed transient graphical glitches seen in screen recordings (`GlassVolumePanelView.kt`, `SpringVolumePill.kt`):
+    - Eliminated `compactColumn` / `cardContainer` ghost overlap by strictly separating alpha handoff (`compactColumn`: `0.00–0.22`, `cardContainer`: `0.24–0.48`).
+    - Waited one layout pass when expanding from `GONE` before starting `morphSpring` so `cardContainer` edge-anchored `pivotX`/`pivotY` are exact on frame 0 (no wrong-edge snap or flash).
+    - Stopped toggling `LAYER_TYPE_HARDWARE` and removed redundant `.withLayer()` during `WindowManager` `WRAP_CONTENT` resize/animations to eliminate stale/washed-out GPU texture frames on One UI 9.
+    - Removed conflicting `bounceView` `AnimatorSet` on `compactMoreBtn`/`collapseBtn` so buttons don't jump during `morphSpring`.
+    - Updated `cancelDismissAndShow()` to restore `cardContainer` cleanly when dismissing while expanded.
+    - Cached `LinearGradient` shaders via `Matrix` in `GlassActionButton` and `SpringVolumePill` (eliminating per-frame allocations) and switched `Icon.MOON` cutout to `Path.Op.DIFFERENCE` for a clean crescent.
 - **v1.2.4:**
   - Fixed all visual artifacts seen in `v1.2.3` 10fps transition capture (`GlassVolumePanelView.kt`, `VolumeHookEntry.kt`):
     - Eliminated half-sliced pills and bottom buttons caused by `GlassOuterCard`'s moving `clipPath` by keeping `cardContainer` whole (`morphFraction = 1f`) and scaling smoothly (`scaleX 0.42 → 1.0`, `scaleY 0.90 → 1.0`) from the screen edge.

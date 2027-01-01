@@ -60,6 +60,9 @@ class VolumeHookEntry : IXposedHookLoadPackage {
         // WindowManager.LayoutParams.TYPE_VOLUME_OVERLAY (hidden constant)
         private const val TYPE_VOLUME_OVERLAY = 2020
 
+        private val systemUiHooked = java.util.concurrent.atomic.AtomicBoolean(false)
+        private val selfHooked = java.util.concurrent.atomic.AtomicBoolean(false)
+
         private val VOLUME_CONTROLLER_CLASSES = listOf(
             "com.android.systemui.volume.VolumeDialogControllerImpl\$VC"
         )
@@ -101,11 +104,16 @@ class VolumeHookEntry : IXposedHookLoadPackage {
     // Vector/LSPosed instantiates modules during Zygote.forkCommon() when main Looper is null.
 
     override fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam) {
-        XposedBridge.log("$TAG: handleLoadPackage -> ${lpparam.packageName} (process=${lpparam.processName})")
         when (lpparam.packageName) {
-            SELF_PKG -> hookSelfStatus(lpparam)
+            SELF_PKG -> {
+                if (selfHooked.compareAndSet(false, true)) {
+                    XposedBridge.log("$TAG: handleLoadPackage -> ${lpparam.packageName} (process=${lpparam.processName})")
+                    hookSelfStatus(lpparam)
+                }
+            }
             SYSUI_PKG -> {
-                if (lpparam.processName == SYSUI_PKG) {
+                if (lpparam.processName == SYSUI_PKG && systemUiHooked.compareAndSet(false, true)) {
+                    XposedBridge.log("$TAG: handleLoadPackage -> ${lpparam.packageName} (process=${lpparam.processName})")
                     hookSystemUi(lpparam)
                 }
             }
@@ -760,14 +768,15 @@ class VolumeHookEntry : IXposedHookLoadPackage {
         val density = appCtx.resources.displayMetrics.density
         val screenH = appCtx.resources.displayMetrics.heightPixels
         val gravityH = if (config.side == PanelSide.RIGHT) Gravity.END else Gravity.START
-        val useBlur = config.blurRadiusPx > 0
+        val blurAvailable = runCatching { wm.isCrossWindowBlurEnabled }.getOrDefault(false)
+        val useBlur = config.blurRadiusPx > 0 && blurAvailable
         val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
             WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
             (if (useBlur) WindowManager.LayoutParams.FLAG_BLUR_BEHIND else 0)
         // Center-relative offset keeps expanded cards safely inside screen bounds
         val offsetY = (((config.verticalPositionPercent - 50) / 100f) * (screenH * 0.62f)).toInt()
-        val layoutKey = "${config.side}|${config.verticalPositionPercent}|${config.blurRadiusPx}|$screenH"
+        val layoutKey = "${config.side}|${config.verticalPositionPercent}|${if (useBlur) config.blurRadiusPx else 0}|$screenH"
 
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,

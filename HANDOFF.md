@@ -3,9 +3,15 @@
 ## Current State
 - Standalone Android + LSPosed module (`dev.hakim.glassvolume`) written from scratch in Kotlin.
 - Targets Samsung Galaxy S23 (`SM-S911B`), One UI 9 (Android 17), temporary root + LSPosed (`com.android.systemui` scope).
-- Current version: **`v1.2.5` (`versionCode = 126`)**, built and published automatically via GitHub Actions (`.github/workflows/build.yml`).
+- Current version: **`v1.2.6` (`versionCode = 127`)**, built and published automatically via GitHub Actions (`.github/workflows/build.yml`).
 
 ## Completed
+- **v1.2.6:**
+  - Fixed root causes uncovered by device diagnostics (`SM-S911B`, Android 17 SDK 37, `CP2A.260605.016.S911BXXUAGZIF`) and Vector logs:
+    - Added process-wide `AtomicBoolean` guards (`systemUiHooked`, `selfHooked`) in `VolumeHookEntry.kt` because Vector invoked `handleLoadPackage` twice in the same `com.android.systemui` process (`PID 19331`), double-hooking `Dialog.show`, `WMG.addView`, `WMG.updateViewLayout`, and `AudioManager.setVolumeController`.
+    - Checked `wm.isCrossWindowBlurEnabled` before setting `FLAG_BLUR_BEHIND` / `blurBehindRadius` (diagnostics showed cross-window blur is `false` on this build while `blur=120px` was still being applied).
+    - Upgraded expand-from-`GONE` synchronization in `GlassVolumePanelView.kt` to a one-shot `OnLayoutChangeListener` (with `48ms` fallback) so `WindowManager`'s `BLASTBufferQueue` relayout and `pivotX`/`pivotY` settle before `morphSpring` starts.
+    - Clamped outer container springs (`slideSpring`, `scaleXSpring`, `scaleYSpring`) to safe bounds (`k: 220–680`, `d: 0.68–0.96`) so extreme user settings (`k=1200, d=0.35`) cannot overshoot and clip against window edges while keeping liquid-level springs fully customizable.
 - **v1.2.5:**
   - Fixed transient graphical glitches seen in screen recordings (`GlassVolumePanelView.kt`, `SpringVolumePill.kt`):
     - Eliminated `compactColumn` / `cardContainer` ghost overlap by strictly separating alpha handoff (`compactColumn`: `0.00–0.22`, `cardContainer`: `0.24–0.48`).

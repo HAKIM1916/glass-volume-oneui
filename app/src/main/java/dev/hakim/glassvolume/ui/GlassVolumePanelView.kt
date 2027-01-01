@@ -873,13 +873,35 @@ class GlassVolumePanelView @JvmOverloads constructor(
             }
         }
 
-        // Wait one layout pass when expanding from GONE so cardContainer.width/height and
-        // screen-edge pivotX/pivotY are exact on frame 0 (no left-edge snap or flash).
+        // Wait until cardContainer is actually laid out at full expanded size (so WindowManager's
+        // BLASTBufferQueue relayout and pivotX/pivotY are settled) BEFORE starting morphSpring.
         val needsLayout = isExpanded && !morphSpring.isRunning &&
             (cardContainer.width <= 0 || cardContainer.height <= 0 ||
                 (showApps && (appsRow.height <= 0 || appsRow.isLayoutRequested)))
         if (needsLayout) {
-            cardContainer.post { startMorph() }
+            var started = false
+            val listener = object : OnLayoutChangeListener {
+                override fun onLayoutChange(
+                    v: View,
+                    left: Int, top: Int, right: Int, bottom: Int,
+                    oldLeft: Int, oldTop: Int, oldRight: Int, oldBottom: Int
+                ) {
+                    if (started) return
+                    if (right - left > 0 && bottom - top > 0) {
+                        started = true
+                        cardContainer.removeOnLayoutChangeListener(this)
+                        startMorph()
+                    }
+                }
+            }
+            cardContainer.addOnLayoutChangeListener(listener)
+            postTransition(48L, gen) {
+                if (!started) {
+                    started = true
+                    cardContainer.removeOnLayoutChangeListener(listener)
+                    startMorph()
+                }
+            }
         } else {
             startMorph()
         }

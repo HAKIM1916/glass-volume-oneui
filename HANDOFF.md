@@ -3,18 +3,26 @@
 ## Current State
 - Standalone Android + LSPosed module (`dev.hakim.glassvolume`) written from scratch in Kotlin.
 - Targets Samsung Galaxy S23 (`SM-S911B`), One UI 9 (Android 17), temporary root + LSPosed (`com.android.systemui` scope).
-- Current version: **`v1.1.6` (`versionCode = 116`)**, built and published automatically via GitHub Actions (`.github/workflows/build.yml`).
+- Current version: **`v1.1.7` (`versionCode = 117`)**, built and published automatically via GitHub Actions (`.github/workflows/build.yml`).
 
 ## Completed
+- **v1.1.7:**
+  - Fixed expand/collapse graphics overlap in `GlassVolumePanelView`:
+    - Added strict rounded-rect `clipPath` in `GlassOuterCard.dispatchDraw()` and moved specular rim drawing on top so pills, app sliders, and bottom buttons can never poke outside the morphing card border.
+    - Sequenced compact↔expanded handoff cleanly (compact exits completely before expanded pills enter; expanded pills fade out inside the clipped card before the empty shell retracts and compact returns) — eliminating simultaneous double-icon ghosting.
+    - Added smooth in-place reversal when re-toggling mid-animation instead of resetting `morphFraction` to `0f` and hiding the card.
+    - Added tracked `pendingTransitionRunnables` cleanup in `cancelPanelAnimations()` / `onDetachedFromWindow()`.
+  - Fixed Samsung's stock One UI 9 volume panel occasionally rendering on top of our glass panel in `VolumeHookEntry`:
+    - Replaced title-only matching with `isStockVolumeWindow()` checking `TYPE_VOLUME_OVERLAY` (2020), expanded title patterns (`VolumePanel`, `VolumeDialog`, `SecVolume`, `SamsungVolume`, `VolumeBar`), dialog/view class names, and tracked `suppressedVolumeViews` (always excluding `GlassVolumeOverlay` / `GlassVolumePanelView`).
+    - Added `WindowManagerGlobal.updateViewLayout()` hook so reused/animated Samsung `VolumePanelWindow` views can never restore visibility, dimensions, alpha, blur, or touch flags on top.
+    - Enforced window-level suppression (`attrs.alpha = 0f`, `0x0`, `windowAnimations = 0`, `blurBehindRadius = 0`, cleared `FLAG_BLUR_BEHIND`, added `FLAG_NOT_TOUCHABLE | FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCH_MODAL`) across `Dialog.show()`, `addView()`, and `updateViewLayout()`.
 - **v1.1.6:**
-  - Unbroken edge-anchored Liquid Glass morph animation (`GlassOuterCard.morphFraction` + staggered outer-to-inner capsule entrance with smooth `playLiquidRipple()`, no alpha flicker or `WRAP_CONTENT` horizontal teleport).
-  - Removed text labels (`Media`, `Ring`, `Notif.`, `Alarm`) underneath the 4 expanded volume pills for a cleaner icon-only look (kept accessibility `contentDescription`).
-  - Added `IVolumeController.volumeChanged` hooks (`AudioManager.setVolumeController` dynamic hook + `VolumeDialogControllerImpl$VC` + `VolumeDialogControllerImpl.onVolumeChangedW`) so hardware volume presses always show the panel even when volume is already `0` or max.
-  - Added `cancelDismissAndShow()`, `lastActiveStream` tracking, `animate = !wasHidden` opening sync, layout param caching, center-relative vertical positioning, conditional `FLAG_BLUR_BEHIND`, multi-touch interaction set, `onDetachedFromWindow()` cleanup, cached `Path`/`RectF` glyph buffers, split-tone alarm clock contrast fix, and larger edge-aligned live preview stage in `MainActivity`.
+  - Unbroken edge-anchored Liquid Glass morph animation, removed text labels under the 4 expanded pills, added `IVolumeController.volumeChanged` hooks for volume-down at `0`, `cancelDismissAndShow()`, `lastActiveStream` tracking, cached glyph `Path`/`RectF` buffers, split-tone alarm clock contrast fix, and larger edge-aligned live preview stage.
 - **v1.1.0–v1.1.5:** Liquid Bezier wave + sparkle particles, compact single-pill mode, R8 shrinking (~2.15 MB), `VOLUME_CHANGED_ACTION` receiver, version-scoped `CrashGuard`, Zygote Looper NPE fix, One UI 9 `VolumePanelWindow` interception, direct `sdkmanager` API 35 CI workflow.
 
 ## Next Suggested Steps on Device
-1. Install `GlassVolume-OneUI-v1.1.6.apk` from GitHub Releases and verify LSPosed scope `com.android.systemui`.
-2. Tap **Restart SystemUI** inside the app (CrashGuard is version-scoped so upgrading to `116` automatically resets prior faults).
-3. Test pressing Volume Down repeatedly when volume is already `0`, and check expand/collapse morph smoothness.
-4. If any One UI 9 build uses a different controller callback, copy the **Diagnostics Report** and check LSPosed logs for `GlassVolumeOneUI: SystemUI hooks attached -> ...` and `GlassVolumeOneUI: Hooked ...`.
+1. Install `GlassVolume-OneUI-v1.1.7.apk` from GitHub Releases and verify LSPosed scope `com.android.systemui`.
+2. Tap **Restart SystemUI** inside the app (CrashGuard is version-scoped so upgrading to `117` automatically resets prior faults).
+3. Test rapid expand/collapse transitions (including tapping mid-animation) and verify zero overlap or protruding borders.
+4. Test repeated Volume Up / Down presses (including at `0` and max) across different apps to confirm Samsung's stock panel never flashes on top.
+5. If any One UI 9 build still leaks a stock window, copy the **Diagnostics Report** and check LSPosed logs for `GlassVolumeOneUI: Intercepted` / `Suppressed WMG.updateViewLayout`.

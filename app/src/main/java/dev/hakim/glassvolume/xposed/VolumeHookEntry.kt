@@ -15,6 +15,8 @@ import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import java.util.Collections
+import java.util.WeakHashMap
 import de.robv.android.xposed.IXposedHookLoadPackage
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XC_MethodReplacement
@@ -33,16 +35,20 @@ class VolumeHookEntry : IXposedHookLoadPackage {
         private const val TAG = "GlassVolumeOneUI"
         private const val SYSUI_PKG = "com.android.systemui"
         private const val SELF_PKG = "dev.hakim.glassvolume"
+        private const val OUR_WINDOW_TITLE = "GlassVolumeOverlay"
 
         private const val ACTION_VOLUME_CHANGED = "android.media.VOLUME_CHANGED_ACTION"
         private const val EXTRA_VOLUME_STREAM_TYPE = "android.media.EXTRA_VOLUME_STREAM_TYPE"
         private const val EXTRA_VOLUME_STREAM_VALUE = "android.media.EXTRA_VOLUME_STREAM_VALUE"
 
-        // Samsung One UI 9 uses VolumePanelWindow & VolumePanelExpandWindow
+        // Samsung One UI 8/9 uses VolumePanelWindow, VolumePanelExpandWindow, VolumeDialog, etc.
         private val VOLUME_WINDOW_TITLES = setOf(
             "VolumePanelWindow",
             "VolumePanelExpandWindow",
-            "VolumeDialog"
+            "VolumeDialog",
+            "VolumeDialogImpl",
+            "SecVolumePanel",
+            "SecVolumeDialog"
         )
 
         private val VOLUME_DIALOG_CANDIDATES = listOf(
@@ -68,6 +74,9 @@ class VolumeHookEntry : IXposedHookLoadPackage {
     private var volumeReceiverRegistered = false
     private var lastUserSliderWriteMs = 0L
     private val hookedControllerClasses = mutableSetOf<String>()
+    private val suppressedVolumeViews: MutableSet<View> =
+        Collections.newSetFromMap(WeakHashMap())
+    private var lastSuppressLogMs = 0L
     private var lastLayoutKey: String? = null
 
     @Volatile
@@ -105,6 +114,74 @@ class VolumeHookEntry : IXposedHookLoadPackage {
         }
     }
 
+    private fun isSuppressedVolumeView(view: View): Boolean {
+        synchronized(suppressedVolumeViews) {
+            return suppressedVolumeViews.contains(view)
+        }
+    }
+
+    private fun isStockVolumeWindow(
+        view: View?,
+        title: String?,
+        type: Int,
+        className: String?
+    ): Boolean {
+        if (view != null && (view === activePanelView || view is GlassVolumePanelView)) return false
+        if (title == OUR_WINDOW_TITLE) return false
+        if (className != null && className.startsWith("$SELF_PKG.")) return false
+
+        if (view != null && isSuppressedVolumeView(view)) return true
+        if (type == TYPE_VOLUME_OVERLAY) return true
+
+        if (!title.isNullOrEmpty()) {
+            if (title in VOLUME_WINDOW_TITLES) return true
+            if (title.contains("VolumePanel", ignoreCase = true) ||
+                title.contains("VolumeDialog", ignoreCase = true) ||
+                title.contains("SecVolume", ignoreCase = true) ||
+                title.contains("SamsungVolume", ignoreCase = true) ||
+                title.contains("VolumeBar", ignoreCase = true)
+            ) return true
+        }
+
+        if (!className.isNullOrEmpty()) {
+            if (className.contains("VolumePanel", ignoreCase = true) ||
+                className.contains("VolumeDialog", ignoreCase = true) ||
+                className.contains("SecVolume", ignoreCase = true) ||
+                className.contains("SamsungVolume", ignoreCase = true)
+            ) return true
+        }
+        return false
+    }
+
+    private fun suppressStockVolumeView(view: View?, attrs: WindowManager.LayoutParams?) {
+        if (view != null) {
+            synchronized(suppressedVolumeViews) {
+                suppressedVolumeViews.add(view)
+            }
+            view.visibility = View.GONE
+            view.alpha = 0f
+        }
+        if (attrs != null) {
+            attrs.alpha = 0f
+            attrs.width = 0
+            attrs.height = 0
+            attrs.blurBehindRadius = 0
+            attrs.windowAnimations = 0
+            attrs.flags = (attrs.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND.inv()) or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+        }
+    }
+
+    private fun logSuppressedThrottled(message: String) {
+        val now = System.currentTimeMillis()
+        if (now - lastSuppressLogMs > 1200L) {
+            lastSuppressLogMs = now
+            XposedBridge.log("$TAG: $message")
+        }
+    }
+
     private fun hookSystemUi(lpparam: XC_LoadPackage.LoadPackageParam) {
         if (CrashGuard.isTripped()) {
             XposedBridge.log("$TAG: CrashGuard tripped (${CrashGuard.getCrashCount()} faults). Keeping stock Samsung volume panel.")
@@ -113,8 +190,8 @@ class VolumeHookEntry : IXposedHookLoadPackage {
 
         val attached = mutableListOf<String>()
 
-        // Strategy 1: Hook Dialog.show() and intercept Samsung's VolumePanelWindow / VolumePanelExpandWindow.
-        // Works across One UI 8 / 9 / 9.5 regardless of internal obfuscated method names.
+        // Strategy 1: Hook Dialog.show() and intercept Samsung's VolumePanelWindow / VolumePanelExpandWindow
+        // (matched by TYPE_VOLUME_OVERLAY, window title, or dialog class name).
         runCatching {
             XposedHelpers.findAndHookMethod(
                 Dialog::class.java,
@@ -123,19 +200,22 @@ class VolumeHookEntry : IXposedHookLoadPackage {
                     override fun beforeHookedMethod(param: MethodHookParam) {
                         val dialog = param.thisObject as? Dialog ?: return
                         val window = dialog.window ?: return
-                        val title = window.attributes?.title?.toString() ?: return
-                        if (title !in VOLUME_WINDOW_TITLES && !title.contains("VolumePanel", ignoreCase = true)) {
+                        val attrs = window.attributes
+                        val title = attrs?.title?.toString()
+                        val type = attrs?.type ?: 0
+                        val decor = window.peekDecorView()
+                        if (!isStockVolumeWindow(decor, title, type, dialog.javaClass.name)) {
                             return
                         }
 
                         val config = readLiveConfig()
                         if (!config.enabled || CrashGuard.isTripped()) return
 
-                        XposedBridge.log("$TAG: Intercepted Samsung dialog '$title'")
+                        logSuppressedThrottled("Intercepted Samsung dialog title='$title' type=$type cls=${dialog.javaClass.name}")
                         runCatching {
                             val shown = showGlassPanel(dialog.context, config, activeStream = lastActiveStream)
-                            // Suppress stock Samsung volume dialog only when our panel is shown
                             if (shown) {
+                                suppressStockVolumeView(decor, attrs)
                                 param.result = null
                             }
                         }.onFailure { err ->
@@ -151,36 +231,29 @@ class VolumeHookEntry : IXposedHookLoadPackage {
             XposedBridge.log("$TAG: Dialog.show hook failed: ${it.message}")
         }
 
-        // Strategy 2: Also hook WindowManagerGlobal.addView() for One UI builds that attach
-        // VolumePanelWindow directly without Dialog.show().
+        // Strategy 2: Hook WindowManagerGlobal.addView() for One UI builds that attach
+        // VolumePanelWindow directly without Dialog.show() or with alternate titles.
         runCatching {
             val wmgClass = XposedHelpers.findClass("android.view.WindowManagerGlobal", lpparam.classLoader)
             XposedBridge.hookAllMethods(wmgClass, "addView", object : XC_MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     val view = param.args.getOrNull(0) as? View ?: return
                     val attrs = param.args.getOrNull(1) as? WindowManager.LayoutParams ?: return
-                    val title = attrs.title?.toString() ?: return
-                    if (view === activePanelView) return
-                    if (title !in VOLUME_WINDOW_TITLES && !title.contains("VolumePanel", ignoreCase = true)) {
+                    val title = attrs.title?.toString()
+                    if (!isStockVolumeWindow(view, title, attrs.type, view.javaClass.name)) {
                         return
                     }
 
                     val config = readLiveConfig()
                     if (!config.enabled || CrashGuard.isTripped()) return
 
-                    XposedBridge.log("$TAG: Intercepted WindowManagerGlobal.addView '$title'")
+                    logSuppressedThrottled("Intercepted WMG.addView title='$title' type=${attrs.type} cls=${view.javaClass.name}")
                     runCatching {
                         val shown = showGlassPanel(view.context, config, activeStream = lastActiveStream)
                         if (shown) {
-                            // Hide stock view visually & stop touches instead of cancelling addView
-                            // (cancelling addView can throw IllegalArgumentException on later removeView)
-                            view.visibility = View.GONE
-                            view.alpha = 0f
-                            attrs.width = 0
-                            attrs.height = 0
-                            attrs.flags = attrs.flags or
-                                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                            // Keep view attached at 0x0 / alpha=0f / NOT_TOUCHABLE so later removeView never throws
+                            // and SurfaceFlinger never composites a single pixel of Samsung's stock panel.
+                            suppressStockVolumeView(view, attrs)
                         }
                     }.onFailure { err ->
                         CrashGuard.recordCrash()
@@ -190,8 +263,31 @@ class VolumeHookEntry : IXposedHookLoadPackage {
                 }
             })
             attached.add("WindowManagerGlobal.addView")
+
+            // Strategy 2b: Hook WindowManagerGlobal.updateViewLayout() so a reused Samsung
+            // VolumePanelWindow can never restore its visibility, size, alpha, or touch flags on top.
+            XposedBridge.hookAllMethods(wmgClass, "updateViewLayout", object : XC_MethodHook() {
+                override fun beforeHookedMethod(param: MethodHookParam) {
+                    val view = param.args.getOrNull(0) as? View ?: return
+                    val attrs = param.args.getOrNull(1) as? WindowManager.LayoutParams ?: return
+                    val title = attrs.title?.toString()
+                    if (!isStockVolumeWindow(view, title, attrs.type, view.javaClass.name)) {
+                        return
+                    }
+
+                    val config = readLiveConfig()
+                    if (!config.enabled || CrashGuard.isTripped()) return
+
+                    val wasVisibleAttempt = attrs.alpha > 0f && attrs.width != 0 && attrs.height != 0
+                    suppressStockVolumeView(view, attrs)
+                    if (wasVisibleAttempt) {
+                        logSuppressedThrottled("Suppressed WMG.updateViewLayout title='$title' type=${attrs.type}")
+                    }
+                }
+            })
+            attached.add("WindowManagerGlobal.updateViewLayout")
         }.onFailure {
-            XposedBridge.log("$TAG: WindowManagerGlobal.addView hook failed: ${it.message}")
+            XposedBridge.log("$TAG: WindowManagerGlobal hooks failed: ${it.message}")
         }
 
         // Strategy 3: Classic VolumeDialogImpl.showH fallback
@@ -526,7 +622,7 @@ class VolumeHookEntry : IXposedHookLoadPackage {
             flags,
             PixelFormat.TRANSLUCENT
         ).apply {
-            title = "GlassVolumeOverlay"
+            title = OUR_WINDOW_TITLE
             gravity = gravityH or Gravity.CENTER_VERTICAL
             x = (10 * density).toInt()
             y = offsetY

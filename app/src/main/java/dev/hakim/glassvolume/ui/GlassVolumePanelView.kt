@@ -557,15 +557,40 @@ class GlassVolumePanelView @JvmOverloads constructor(
         updateModeVisibility(animate = false)
     }
 
-    fun cancelPanelAnimations() {
-        transitionGeneration++
-        cancelDismiss()
+    // Silky ease-out curves: gradual organic launch, unhurried floating settle (no early jump)
+    private val morphExpandInterpolator = PathInterpolator(0.20f, 0.0f, 0.05f, 1.0f)
+    private val morphCollapseInterpolator = PathInterpolator(0.30f, 0.0f, 0.12f, 1.0f)
+    private val itemEntranceInterpolator = PathInterpolator(0.18f, 0.86f, 0.24f, 1.0f)
+    private val pendingTransitionRunnables = mutableListOf<Runnable>()
+
+    private fun postTransition(delayMs: Long, gen: Int, action: () -> Unit) {
+        val r = object : Runnable {
+            override fun run() {
+                pendingTransitionRunnables.remove(this)
+                if (gen == transitionGeneration) {
+                    action()
+                }
+            }
+        }
+        pendingTransitionRunnables.add(r)
+        if (delayMs <= 0L) {
+            handler.post(r)
+        } else {
+            handler.postDelayed(r, delayMs)
+        }
+    }
+
+    private fun clearPendingTransitions() {
+        for (r in pendingTransitionRunnables) {
+            handler.removeCallbacks(r)
+        }
+        pendingTransitionRunnables.clear()
+    }
+
+    private fun cancelChildAnimations() {
+        clearPendingTransitions()
         morphAnimator?.cancel()
         morphAnimator = null
-        animate().cancel()
-        slideSpring.cancel()
-        scaleXSpring.cancel()
-        scaleYSpring.cancel()
         compactColumn.animate().cancel()
         cardContainer.animate().cancel()
         bottomControlsRow.animate().cancel()
@@ -575,16 +600,21 @@ class GlassVolumePanelView @JvmOverloads constructor(
         appPills.forEach { it.animate().cancel() }
     }
 
+    fun cancelPanelAnimations() {
+        transitionGeneration++
+        cancelDismiss()
+        cancelChildAnimations()
+        animate().cancel()
+        slideSpring.cancel()
+        scaleXSpring.cancel()
+        scaleYSpring.cancel()
+    }
+
     override fun onDetachedFromWindow() {
         cancelPanelAnimations()
         interactingViews.clear()
         super.onDetachedFromWindow()
     }
-
-    // Silky ease-out curves: gradual organic launch, unhurried floating settle (no early jump)
-    private val morphExpandInterpolator = PathInterpolator(0.22f, 0.0f, 0.06f, 1.0f)
-    private val morphCollapseInterpolator = PathInterpolator(0.32f, 0.0f, 0.14f, 1.0f)
-    private val itemEntranceInterpolator = PathInterpolator(0.18f, 0.86f, 0.24f, 1.0f)
 
     private fun resetChildTransforms() {
         val all = listOf(mediaPill, ringPill, notifPill, alarmPill, bottomControlsRow, appsHeader, appsRow) + appPills
@@ -597,17 +627,17 @@ class GlassVolumePanelView @JvmOverloads constructor(
         }
     }
 
+    private fun resetCompactTransforms() {
+        compactColumn.animate().cancel()
+        compactColumn.alpha = 1f
+        compactColumn.translationX = 0f
+        compactColumn.scaleX = 1f
+        compactColumn.scaleY = 1f
+    }
+
     private fun updateModeVisibility(animate: Boolean) {
         val gen = ++transitionGeneration
-        morphAnimator?.cancel()
-        morphAnimator = null
-        compactColumn.animate().cancel()
-        cardContainer.animate().cancel()
-        bottomControlsRow.animate().cancel()
-        appsHeader.animate().cancel()
-        appsRow.animate().cancel()
-        listOf(mediaPill, ringPill, notifPill, alarmPill, compactPill).forEach { it.animate().cancel() }
-        appPills.forEach { it.animate().cancel() }
+        cancelChildAnimations()
 
         val dir = if (config.side == PanelSide.RIGHT) 1f else -1f
         val showApps = isExpanded && appPills.isNotEmpty() && config.perAppVolume
@@ -617,10 +647,7 @@ class GlassVolumePanelView @JvmOverloads constructor(
         cardContainer.anchorRight = (config.side == PanelSide.RIGHT)
 
         if (!animate) {
-            compactColumn.alpha = 1f
-            compactColumn.translationX = 0f
-            compactColumn.scaleX = 1f
-            compactColumn.scaleY = 1f
+            resetCompactTransforms()
             compactColumn.visibility = if (isExpanded) View.GONE else View.VISIBLE
 
             cardContainer.alpha = 1f
@@ -641,60 +668,102 @@ class GlassVolumePanelView @JvmOverloads constructor(
 
         if (isExpanded) {
             val fromW = compactColumn.width.toFloat().takeIf { it > 0f } ?: dp(62).toFloat()
+            val cardAlreadyLive = cardContainer.visibility == View.VISIBLE &&
+                cardContainer.width > 0 &&
+                cardContainer.height > 0 &&
+                cardContainer.alpha > 0.05f
 
-            // Smoothly tuck & fade compact column into the anchored edge
+            if (cardAlreadyLive) {
+                // Smooth in-place reversal when re-expanded mid-collapse (no reset/jump)
+                compactColumn.animate()
+                    .alpha(0f)
+                    .scaleX(0.92f)
+                    .scaleY(0.86f)
+                    .translationX(dir * dp(8))
+                    .setDuration(75L)
+                    .setInterpolator(morphCollapseInterpolator)
+                    .withEndAction {
+                        if (gen != transitionGeneration) return@withEndAction
+                        compactColumn.visibility = View.GONE
+                        resetCompactTransforms()
+                    }
+                    .start()
+
+                val remaining = (1f - cardContainer.morphFraction).coerceIn(0f, 1f)
+                val dur = (remaining * 380f).toLong().coerceIn(140L, 420L)
+                cardContainer.animate()
+                    .alpha(1f)
+                    .setDuration(90L)
+                    .start()
+                morphAnimator = ValueAnimator.ofFloat(cardContainer.morphFraction, 1f).apply {
+                    duration = dur
+                    interpolator = morphExpandInterpolator
+                    addUpdateListener { va ->
+                        if (gen != transitionGeneration) return@addUpdateListener
+                        cardContainer.morphFraction = va.animatedValue as Float
+                    }
+                    start()
+                }
+                animateExpandedContentsIn(gen, orderedPills, showApps, baseDelayMs = 20L)
+                return
+            }
+
+            // Fresh expand from compact state:
+            // Phase 1 (0..105ms): compact column cleanly tucks & fades completely away first.
             compactColumn.pivotX = if (config.side == PanelSide.RIGHT) compactColumn.width.toFloat() else 0f
             compactColumn.pivotY = compactColumn.height * 0.5f
             compactColumn.animate()
                 .alpha(0f)
-                .scaleX(0.90f)
-                .scaleY(0.94f)
-                .translationX(dir * dp(12))
-                .setDuration(210L)
+                .scaleX(0.92f)
+                .scaleY(0.84f)
+                .translationX(dir * dp(8))
+                .setDuration(105L)
                 .setInterpolator(morphCollapseInterpolator)
                 .withEndAction {
                     if (gen != transitionGeneration) return@withEndAction
                     compactColumn.visibility = View.GONE
-                    compactColumn.alpha = 1f
-                    compactColumn.translationX = 0f
-                    compactColumn.scaleX = 1f
-                    compactColumn.scaleY = 1f
+                    resetCompactTransforms()
                 }
                 .start()
 
-            // Prepare cardContainer as INVISIBLE for 1 layout pass so width/height are exact
+            // Stage expanded card invisible so WindowManager measures its exact final bounds once.
             cardContainer.morphFromWidthPx = fromW
             cardContainer.morphFraction = 0f
-            cardContainer.alpha = 1f
+            cardContainer.alpha = 0f
             cardContainer.translationX = 0f
             cardContainer.scaleX = 1f
             cardContainer.scaleY = 1f
             cardContainer.visibility = View.INVISIBLE
 
-            // Stage inner items hidden before revealing so nothing flashes on frame 0
+            // Stage inner items hidden (and GlassOuterCard.dispatchDraw also clips them to cardRect)
             orderedPills.forEach { pill ->
                 pill.alpha = 0f
-                pill.translationX = dir * dp(20)
-                pill.scaleX = 0.86f
-                pill.scaleY = 0.88f
+                pill.translationX = dir * dp(14)
+                pill.scaleX = 0.90f
+                pill.scaleY = 0.92f
             }
             bottomControlsRow.alpha = 0f
-            bottomControlsRow.translationX = dir * dp(16)
-            bottomControlsRow.scaleX = 0.90f
-            bottomControlsRow.scaleY = 0.90f
+            bottomControlsRow.translationX = dir * dp(10)
+            bottomControlsRow.scaleX = 0.94f
+            bottomControlsRow.scaleY = 0.94f
             if (showApps) {
                 appsHeader.alpha = 0f
                 appsRow.alpha = 0f
-                appsRow.translationX = dir * dp(14)
+                appsRow.translationX = dir * dp(10)
             }
 
-            cardContainer.post {
-                if (gen != transitionGeneration || !isExpanded) return@post
+            // Phase 2 (starts at 90ms when compactColumn is virtually gone): zero double-icon overlap!
+            postTransition(90L, gen) {
+                if (!isExpanded) return@postTransition
                 cardContainer.visibility = View.VISIBLE
+                cardContainer.animate()
+                    .alpha(1f)
+                    .setDuration(110L)
+                    .setInterpolator(itemEntranceInterpolator)
+                    .start()
 
-                // Animate the unbroken rounded glass card morphing smoothly out from the screen edge
                 morphAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
-                    duration = 680L
+                    duration = 420L
                     interpolator = morphExpandInterpolator
                     addUpdateListener { va ->
                         if (gen != transitionGeneration) return@addUpdateListener
@@ -703,83 +772,67 @@ class GlassVolumePanelView @JvmOverloads constructor(
                     start()
                 }
 
-                // Stagger the 4 liquid capsules smoothly outward from the screen edge (no flicker)
-                orderedPills.forEachIndexed { i, pill ->
-                    val delay = 55L + i * 58L
-                    pill.animate()
-                        .alpha(1f)
-                        .translationX(0f)
-                        .scaleX(1f)
-                        .scaleY(1f)
-                        .setStartDelay(delay)
-                        .setDuration(460L)
-                        .setInterpolator(itemEntranceInterpolator)
-                        .start()
-                    pill.postDelayed({
-                        if (gen == transitionGeneration && isExpanded) {
-                            pill.playLiquidRipple()
-                        }
-                    }, delay + 110L)
-                }
+                animateExpandedContentsIn(gen, orderedPills, showApps, baseDelayMs = 45L)
+            }
+        } else {
+            // Collapse from expanded back to compact:
+            val targetCompactW = compactColumn.width.toFloat().takeIf { it > 0f } ?: dp(62).toFloat()
+            val cardVisible = cardContainer.visibility == View.VISIBLE && cardContainer.alpha > 0.05f
 
-                // Gracefully fade in quick action buttons underneath
-                bottomControlsRow.animate()
+            if (!cardVisible) {
+                // User tapped collapse before expanded card even revealed -> restore compact cleanly
+                cardContainer.visibility = View.GONE
+                cardContainer.alpha = 1f
+                cardContainer.morphFraction = 1f
+                resetChildTransforms()
+                compactColumn.visibility = View.VISIBLE
+                compactColumn.pivotX = if (config.side == PanelSide.RIGHT) compactColumn.width.toFloat() else 0f
+                compactColumn.pivotY = compactColumn.height * 0.5f
+                compactColumn.animate()
                     .alpha(1f)
                     .translationX(0f)
                     .scaleX(1f)
                     .scaleY(1f)
-                    .setStartDelay(170L)
-                    .setDuration(420L)
+                    .setDuration(180L)
                     .setInterpolator(itemEntranceInterpolator)
                     .start()
-
-                if (showApps) {
-                    appsHeader.animate()
-                        .alpha(1f)
-                        .setStartDelay(210L)
-                        .setDuration(380L)
-                        .setInterpolator(itemEntranceInterpolator)
-                        .start()
-                    appsRow.animate()
-                        .alpha(1f)
-                        .translationX(0f)
-                        .setStartDelay(230L)
-                        .setDuration(440L)
-                        .setInterpolator(itemEntranceInterpolator)
-                        .start()
-                }
+                return
             }
-        } else {
-            // Smooth collapse morph back into the compact pill edge footprint
-            val targetCompactW = compactColumn.width.toFloat().takeIf { it > 0f } ?: dp(62).toFloat()
+
+            // Hide compact column while expanded card retracts so both are NEVER visible at once
+            compactColumn.visibility = View.INVISIBLE
+
             cardContainer.morphFromWidthPx = targetCompactW
 
-            // Softly tuck pills and controls back toward the edge
+            // Phase 1 (0..145ms): crisply tuck & fade all inner expanded items inside the clipped card
             val reversePills = orderedPills.asReversed()
             reversePills.forEachIndexed { i, pill ->
                 pill.animate()
                     .alpha(0f)
-                    .translationX(dir * dp(18))
-                    .scaleX(0.88f)
-                    .scaleY(0.90f)
-                    .setStartDelay(i * 22L)
-                    .setDuration(190L)
+                    .translationX(dir * dp(12))
+                    .scaleX(0.90f)
+                    .scaleY(0.92f)
+                    .setStartDelay(i * 15L)
+                    .setDuration(110L)
                     .setInterpolator(morphCollapseInterpolator)
                     .start()
             }
             bottomControlsRow.animate()
                 .alpha(0f)
-                .translationX(dir * dp(14))
-                .setDuration(160L)
+                .translationX(dir * dp(10))
+                .setStartDelay(0L)
+                .setDuration(105L)
                 .setInterpolator(morphCollapseInterpolator)
                 .start()
             if (appsHeader.visibility == View.VISIBLE) {
-                appsHeader.animate().alpha(0f).setDuration(140L).start()
-                appsRow.animate().alpha(0f).translationX(dir * dp(14)).setDuration(150L).start()
+                appsHeader.animate().alpha(0f).setDuration(95L).start()
+                appsRow.animate().alpha(0f).translationX(dir * dp(10)).setDuration(100L).start()
             }
 
+            // Phase 2 (0..310ms): smoothly retract the empty clipped glass shell back to the edge
+            val collapseDur = (cardContainer.morphFraction * 310f).toLong().coerceIn(130L, 310L)
             morphAnimator = ValueAnimator.ofFloat(cardContainer.morphFraction, 0f).apply {
-                duration = 460L
+                duration = collapseDur
                 interpolator = morphCollapseInterpolator
                 addUpdateListener { va ->
                     if (gen != transitionGeneration) return@addUpdateListener
@@ -788,38 +841,96 @@ class GlassVolumePanelView @JvmOverloads constructor(
                 withEndActionCompat {
                     if (gen != transitionGeneration) return@withEndActionCompat
                     cardContainer.visibility = View.GONE
+                    cardContainer.alpha = 1f
                     cardContainer.morphFraction = 1f
                     resetChildTransforms()
                 }
                 start()
             }
 
-            // Bring compact column gracefully into view as card finishes retracting
-            compactColumn.visibility = View.INVISIBLE
-            compactColumn.post {
-                if (gen != transitionGeneration || isExpanded) return@post
+            // Phase 3 (near end of collapse when all expanded items are already gone):
+            // smoothly dissolve shell out and materialize compact column cleanly
+            val handoffDelay = (collapseDur - 85L).coerceAtLeast(80L)
+            postTransition(handoffDelay, gen) {
+                if (isExpanded) return@postTransition
+                cardContainer.animate()
+                    .alpha(0f)
+                    .setDuration(95L)
+                    .setInterpolator(morphCollapseInterpolator)
+                    .start()
+
                 compactColumn.pivotX = if (config.side == PanelSide.RIGHT) compactColumn.width.toFloat() else 0f
                 compactColumn.pivotY = compactColumn.height * 0.5f
                 compactColumn.alpha = 0f
-                compactColumn.translationX = dir * dp(12)
-                compactColumn.scaleX = 0.90f
-                compactColumn.scaleY = 0.94f
+                compactColumn.translationX = dir * dp(8)
+                compactColumn.scaleX = 0.92f
+                compactColumn.scaleY = 0.88f
                 compactColumn.visibility = View.VISIBLE
                 compactColumn.animate()
                     .alpha(1f)
                     .translationX(0f)
                     .scaleX(1f)
                     .scaleY(1f)
-                    .setStartDelay(120L)
-                    .setDuration(420L)
+                    .setDuration(210L)
                     .setInterpolator(itemEntranceInterpolator)
                     .start()
-                compactPill.postDelayed({
-                    if (gen == transitionGeneration && !isExpanded) {
+                postTransition(90L, gen) {
+                    if (!isExpanded) {
                         compactPill.playLiquidRipple()
                     }
-                }, 200L)
+                }
             }
+        }
+    }
+
+    private fun animateExpandedContentsIn(
+        gen: Int,
+        orderedPills: List<SpringVolumePill>,
+        showApps: Boolean,
+        baseDelayMs: Long
+    ) {
+        orderedPills.forEachIndexed { i, pill ->
+            val delay = baseDelayMs + i * 38L
+            pill.animate()
+                .alpha(1f)
+                .translationX(0f)
+                .scaleX(1f)
+                .scaleY(1f)
+                .setStartDelay(delay)
+                .setDuration(300L)
+                .setInterpolator(itemEntranceInterpolator)
+                .start()
+            postTransition(delay + 85L, gen) {
+                if (isExpanded) {
+                    pill.playLiquidRipple()
+                }
+            }
+        }
+
+        bottomControlsRow.animate()
+            .alpha(1f)
+            .translationX(0f)
+            .scaleX(1f)
+            .scaleY(1f)
+            .setStartDelay(baseDelayMs + 60L)
+            .setDuration(260L)
+            .setInterpolator(itemEntranceInterpolator)
+            .start()
+
+        if (showApps) {
+            appsHeader.animate()
+                .alpha(1f)
+                .setStartDelay(baseDelayMs + 95L)
+                .setDuration(240L)
+                .setInterpolator(itemEntranceInterpolator)
+                .start()
+            appsRow.animate()
+                .alpha(1f)
+                .translationX(0f)
+                .setStartDelay(baseDelayMs + 115L)
+                .setDuration(280L)
+                .setInterpolator(itemEntranceInterpolator)
+                .start()
         }
     }
 
@@ -873,18 +984,18 @@ class GlassVolumePanelView @JvmOverloads constructor(
         val gen = transitionGeneration
         if (isExpanded) {
             listOf(mediaPill, ringPill, notifPill, alarmPill).forEachIndexed { i, pill ->
-                pill.postDelayed({
-                    if (gen == transitionGeneration && !isAnimatingOut) {
+                postTransition((60 + i * 40).toLong(), gen) {
+                    if (!isAnimatingOut) {
                         pill.playLiquidRipple()
                     }
-                }, (60 + i * 40).toLong())
+                }
             }
         } else {
-            compactPill.postDelayed({
-                if (gen == transitionGeneration && !isAnimatingOut) {
+            postTransition(50L, gen) {
+                if (!isAnimatingOut) {
                     compactPill.playLiquidRipple()
                 }
-            }, 50L)
+            }
         }
         scheduleDismiss()
     }
@@ -1068,8 +1179,9 @@ class GlassVolumePanelView @JvmOverloads constructor(
     }
 
     /**
-     * Liquid Glass outer container with bright white top-left/top rim refraction
-     * and smooth edge-anchored morphing bounds so the border never clips or jumps.
+     * Liquid Glass outer container with bright white top-left/top rim refraction,
+     * smooth edge-anchored morphing bounds, and strict dispatchDraw clipping so no
+     * pill or control can ever poke outside the card border during expand/collapse.
      */
     private class GlassOuterCard(context: Context) : LinearLayout(context) {
         var opacityPercent: Int = 78
@@ -1082,6 +1194,8 @@ class GlassVolumePanelView @JvmOverloads constructor(
             }
 
         private val rect = RectF()
+        private val clipPath = Path()
+        private var cornerPx: Float = 0f
         private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
@@ -1092,7 +1206,7 @@ class GlassVolumePanelView @JvmOverloads constructor(
             setWillNotDraw(false)
         }
 
-        override fun onDraw(canvas: Canvas) {
+        private fun updateCardGeometry() {
             val d = resources.displayMetrics.density
             val inset = rimPaint.strokeWidth / 2f + 1f
             val fullW = (width - inset * 2f).coerceAtLeast(1f)
@@ -1100,18 +1214,20 @@ class GlassVolumePanelView @JvmOverloads constructor(
             val startW = (if (morphFromWidthPx > 0f) morphFromWidthPx else 62f * d)
                 .coerceIn(48f * d, fullW)
             val curW = startW + (fullW - startW) * morphFraction
-            val curH = fullH * (0.90f + 0.10f * morphFraction)
+            val curH = fullH * (0.86f + 0.14f * morphFraction)
             val top = inset + (fullH - curH) * 0.5f
             val bottom = top + curH
             val left = if (anchorRight) width - inset - curW else inset
             val right = if (anchorRight) width - inset else inset + curW
 
             rect.set(left, top, right, bottom)
-            val corner = (31f * d + 3f * d * morphFraction).coerceAtMost(minOf(curW, curH) * 0.5f)
-            val alphaScale = (morphFraction / 0.35f).coerceIn(0f, 1f)
-            val baseAlpha = (opacityPercent * 1.95f).toInt().coerceIn(85, 225)
-            val alpha = (baseAlpha * alphaScale).toInt()
+            cornerPx = (31f * d + 3f * d * morphFraction).coerceAtMost(minOf(curW, curH) * 0.5f)
+        }
 
+        override fun onDraw(canvas: Canvas) {
+            if (width <= 0 || height <= 0) return
+            updateCardGeometry()
+            val alpha = (opacityPercent * 1.95f).toInt().coerceIn(85, 225)
             fillPaint.shader = LinearGradient(
                 0f, rect.top, 0f, rect.bottom,
                 intArrayOf(
@@ -1122,21 +1238,36 @@ class GlassVolumePanelView @JvmOverloads constructor(
                 floatArrayOf(0f, 0.35f, 1f),
                 Shader.TileMode.CLAMP
             )
-            canvas.drawRoundRect(rect, corner, corner, fillPaint)
+            canvas.drawRoundRect(rect, cornerPx, cornerPx, fillPaint)
+        }
 
+        override fun dispatchDraw(canvas: Canvas) {
+            if (width <= 0 || height <= 0) {
+                super.dispatchDraw(canvas)
+                return
+            }
+            updateCardGeometry()
+            clipPath.reset()
+            clipPath.addRoundRect(rect, cornerPx, cornerPx, Path.Direction.CW)
+
+            val save = canvas.save()
+            canvas.clipPath(clipPath)
+            super.dispatchDraw(canvas)
+            canvas.restoreToCount(save)
+
+            // Draw crisp specular glass rim on top so clipped children never cover the border
             rimPaint.shader = LinearGradient(
                 rect.left, rect.top, rect.right, rect.bottom,
                 intArrayOf(
-                    Color.argb((235 * alphaScale).toInt(), 255, 255, 255),
-                    Color.argb((120 * alphaScale).toInt(), 255, 255, 255),
-                    Color.argb((72 * alphaScale).toInt(), 255, 255, 255),
-                    Color.argb((185 * alphaScale).toInt(), 255, 255, 255)
+                    Color.argb(235, 255, 255, 255),
+                    Color.argb(120, 255, 255, 255),
+                    Color.argb(72, 255, 255, 255),
+                    Color.argb(185, 255, 255, 255)
                 ),
                 floatArrayOf(0f, 0.32f, 0.68f, 1f),
                 Shader.TileMode.CLAMP
             )
-            canvas.drawRoundRect(rect, corner, corner, rimPaint)
-            super.onDraw(canvas)
+            canvas.drawRoundRect(rect, cornerPx, cornerPx, rimPaint)
         }
     }
 }

@@ -14,12 +14,6 @@
     <string name="preset_fluid">سلس</string>
     <string name="preset_snappy">سريع</string>
     <string name="preset_bouncy">مرن</string>
-    <string name="label_expand_style">أنميشن التوسيع والطي</string>
-    <string name="expand_morph">تمدد زجاجي</string>
-    <string name="expand_spring">نابض سائل</string>
-    <string name="expand_waterfall">شلال متتابع</string>
-    <string name="expand_bloom">تفتّح</string>
-    <string name="expand_slide">انزلاق حريري</string>
     <string name="label_stiffness">سرعة النابض (Stiffness)</string>
     <string name="label_damping">قوة الارتداد (Bounciness)</string>
     <string name="label_elastic">تمدد مرن عند الحافة</string>

@@ -3,17 +3,14 @@
 ## Current State
 - Standalone Android + LSPosed module (`dev.hakim.glassvolume`) written from scratch in Kotlin.
 - Targets Samsung Galaxy S23 (`SM-S911B`), One UI 9 (Android 17), temporary root + LSPosed (`com.android.systemui` scope).
-- Current version: **`v1.2.0` (`versionCode = 121`)**, built and published automatically via GitHub Actions (`.github/workflows/build.yml`).
+- Current version: **`v1.2.1` (`versionCode = 122`)**, built and published automatically via GitHub Actions (`.github/workflows/build.yml`).
 
 ## Completed
-- **v1.2.0:**
-  - Added 5 selectable full-panel expand/collapse animation styles (`ExpandAnimationStyle`) persisted in `VolumeConfig` and testable live inside `MainActivity`:
-    - `GLASS_MORPH` (edge-anchored continuous width morph)
-    - `LIQUID_SPRING` (elastic overshoot morph with juicy pop-in stagger)
-    - `WATERFALL` (domino cascade of the 4 pills from/to the edge)
-    - `SCALE_BLOOM` (edge-anchored scale bloom/fold)
-    - `SILK_SLIDE` (minimal 120Hz edge slide)
-  - Tapping any style in the app saves it live for SystemUI and immediately triggers the preview animation for easy side-by-side comparison.
+- **v1.2.1:**
+  - Removed the 5-style expand/collapse animation picker added in `v1.2.0`.
+  - Replaced expand/collapse with a single, clean, unified edge-anchored animation focused strictly on expanding/collapsing (leaving `v1.1.10`'s staggered cascade appear/dismiss animation untouched):
+    - On expand: `compactColumn` tucks out toward the edge (`110ms`) while `GlassOuterCard` expands continuously from the compact width (`morphFraction 0 → 1`, `340ms`, `PathInterpolator(0.22f, 1f, 0.36f, 1f)`) with crisp staggered pill entrances (`26ms`) inside the clipped card.
+    - On collapse: inner pills tuck inside the clipped shell (`95ms`), shell retracts smoothly (`250ms`), and `compactColumn` cross-fades cleanly in during the final `125ms` with zero blank gap.
 - **v1.1.10:**
   - Implemented the staggered waterfall cascade appear/dismiss animation matching the user's reference video for compact mode (`compactPill` → `compactMoreBtn` → `compactRingerBtn` → `compactDndBtn`):
     - Each item slides smoothly from/into the screen edge (`±44dp`) with a `38ms` enter / `34ms` exit stagger, gentle scale (`0.90f`/`0.94f`), and smooth opacity fade.

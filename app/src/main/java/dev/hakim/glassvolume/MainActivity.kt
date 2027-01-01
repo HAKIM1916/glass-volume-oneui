@@ -24,7 +24,6 @@ import com.google.android.material.button.MaterialButtonToggleGroup
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.slider.Slider
 import dev.hakim.glassvolume.config.AnimationPreset
-import dev.hakim.glassvolume.config.ExpandAnimationStyle
 import dev.hakim.glassvolume.config.PanelSide
 import dev.hakim.glassvolume.config.VolumeConfig
 import dev.hakim.glassvolume.ui.AppVolumeItem
@@ -272,77 +271,6 @@ class MainActivity : AppCompatActivity() {
                 }
                 previewPanel.animateIn()
             }
-
-            // Expand / Collapse full-panel animation style selector
-            addView(TextView(this@MainActivity).apply {
-                text = getString(R.string.label_expand_style)
-                textSize = 13.5f
-                setTextColor(color(R.color.text_primary))
-                setPadding(0, dp(8), 0, dp(6))
-            })
-
-            val expandStyleButtons = listOf(
-                ExpandAnimationStyle.GLASS_MORPH to toggleBtn(getString(R.string.expand_morph)),
-                ExpandAnimationStyle.LIQUID_SPRING to toggleBtn(getString(R.string.expand_spring)),
-                ExpandAnimationStyle.WATERFALL to toggleBtn(getString(R.string.expand_waterfall)),
-                ExpandAnimationStyle.SCALE_BLOOM to toggleBtn(getString(R.string.expand_bloom)),
-                ExpandAnimationStyle.SILK_SLIDE to toggleBtn(getString(R.string.expand_slide))
-            )
-
-            val styleRow1 = MaterialButtonToggleGroup(this@MainActivity).apply {
-                isSingleSelection = true
-            }
-            val styleRow2 = MaterialButtonToggleGroup(this@MainActivity).apply {
-                isSingleSelection = true
-            }
-            expandStyleButtons.take(3).forEach { (_, btn) ->
-                btn.textSize = 11.5f
-                styleRow1.addView(btn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            }
-            expandStyleButtons.drop(3).forEach { (_, btn) ->
-                btn.textSize = 11.5f
-                styleRow2.addView(btn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            }
-
-            fun syncExpandStyleSelection(activeStyle: ExpandAnimationStyle) {
-                styleRow1.clearChecked()
-                styleRow2.clearChecked()
-                expandStyleButtons.firstOrNull { it.first == activeStyle }?.second?.let { activeBtn ->
-                    if (activeBtn.parent === styleRow1) styleRow1.check(activeBtn.id)
-                    else styleRow2.check(activeBtn.id)
-                }
-            }
-
-            var updatingExpandButtons = true
-            syncExpandStyleSelection(config.expandStyle)
-            updatingExpandButtons = false
-
-            val onStylePicked: (ExpandAnimationStyle) -> Unit = { chosen ->
-                if (!updatingExpandButtons) {
-                    updatingExpandButtons = true
-                    syncExpandStyleSelection(chosen)
-                    updatingExpandButtons = false
-                    updateConfig { it.copy(expandStyle = chosen) }
-                    previewPanel.visibility = View.VISIBLE
-                    previewPanel.toggleExpanded()
-                }
-            }
-
-            styleRow1.addOnButtonCheckedListener { _, checkedId, isChecked ->
-                if (!isChecked || updatingExpandButtons) return@addOnButtonCheckedListener
-                expandStyleButtons.firstOrNull { it.second.id == checkedId }?.let { onStylePicked(it.first) }
-            }
-            styleRow2.addOnButtonCheckedListener { _, checkedId, isChecked ->
-                if (!isChecked || updatingExpandButtons) return@addOnButtonCheckedListener
-                expandStyleButtons.firstOrNull { it.second.id == checkedId }?.let { onStylePicked(it.first) }
-            }
-
-            addView(styleRow1, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = dp(4)
-            })
-            addView(styleRow2, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = dp(10)
-            })
 
             addSwitchRow(this, getString(R.string.label_elastic), config.elasticStretch) { on ->
                 updateConfig { it.copy(elasticStretch = on) }

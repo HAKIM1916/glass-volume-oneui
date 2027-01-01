@@ -14,12 +14,6 @@
     <string name="preset_fluid">Fluid</string>
     <string name="preset_snappy">Snappy</string>
     <string name="preset_bouncy">Bouncy</string>
-    <string name="label_expand_style">Expand / Collapse Animation</string>
-    <string name="expand_morph">Glass Morph</string>
-    <string name="expand_spring">Liquid Spring</string>
-    <string name="expand_waterfall">Cascade</string>
-    <string name="expand_bloom">Bloom</string>
-    <string name="expand_slide">Silk Slide</string>
     <string name="label_stiffness">Spring Stiffness</string>
     <string name="label_damping">Spring Bounciness</string>
     <string name="label_elastic">Elastic Overscroll Stretch</string>

@@ -599,16 +599,20 @@ class GlassVolumePanelView @JvmOverloads constructor(
         pendingTransitionRunnables.clear()
     }
 
+    private fun compactCascadeItems(): List<View> =
+        listOf(compactPill, compactMoreBtn, compactRingerBtn, compactDndBtn)
+
     private fun cancelChildAnimations() {
         clearPendingTransitions()
         morphAnimator?.cancel()
         morphAnimator = null
         compactColumn.animate().cancel()
+        compactCascadeItems().forEach { it.animate().cancel() }
         cardContainer.animate().cancel()
         bottomControlsRow.animate().cancel()
         appsHeader.animate().cancel()
         appsRow.animate().cancel()
-        listOf(mediaPill, ringPill, notifPill, alarmPill, compactPill).forEach { it.animate().cancel() }
+        listOf(mediaPill, ringPill, notifPill, alarmPill).forEach { it.animate().cancel() }
         appPills.forEach { it.animate().cancel() }
     }
 
@@ -645,6 +649,13 @@ class GlassVolumePanelView @JvmOverloads constructor(
         compactColumn.translationX = 0f
         compactColumn.scaleX = 1f
         compactColumn.scaleY = 1f
+        compactCascadeItems().forEach { v ->
+            v.animate().cancel()
+            v.alpha = 1f
+            v.translationX = 0f
+            v.scaleX = 1f
+            v.scaleY = 1f
+        }
     }
 
     private fun updateModeVisibility(animate: Boolean) {
@@ -947,7 +958,9 @@ class GlassVolumePanelView @JvmOverloads constructor(
 
     fun cancelDismissAndShow() {
         cancelDismiss()
-        if (isAnimatingOut || alpha < 0.98f || translationX != 0f || scaleX < 0.98f) {
+        val items = compactCascadeItems()
+        val itemNeedsRestore = items.any { it.alpha < 0.98f || it.translationX != 0f || it.scaleX < 0.98f }
+        if (isAnimatingOut || alpha < 0.98f || translationX != 0f || scaleX < 0.98f || itemNeedsRestore) {
             isAnimatingOut = false
             updateEdgePivot()
             animate().cancel()
@@ -958,6 +971,18 @@ class GlassVolumePanelView @JvmOverloads constructor(
             slideSpring.animateToFinalPosition(0f)
             scaleXSpring.animateToFinalPosition(1f)
             scaleYSpring.animateToFinalPosition(1f)
+            items.forEachIndexed { i, item ->
+                item.animate().cancel()
+                item.animate()
+                    .alpha(1f)
+                    .translationX(0f)
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setStartDelay(i * 22L)
+                    .setDuration(190L)
+                    .setInterpolator(morphExpandInterpolator)
+                    .start()
+            }
         }
         scheduleDismiss()
     }
@@ -972,33 +997,63 @@ class GlassVolumePanelView @JvmOverloads constructor(
         updateEdgePivot()
 
         val direction = if (config.side == PanelSide.RIGHT) 1f else -1f
-        alpha = 0f
-        translationX = direction * dp(26)
-        scaleX = 0.86f
-        scaleY = 0.92f
-
-        animate()
-            .alpha(1f)
-            .setDuration(175L)
-            .setInterpolator(itemEntranceInterpolator)
-            .start()
-        slideSpring.animateToFinalPosition(0f)
-        scaleXSpring.animateToFinalPosition(1f)
-        scaleYSpring.animateToFinalPosition(1f)
-
         val gen = transitionGeneration
-        if (isExpanded) {
+
+        if (!isExpanded) {
+            // Reset parent container so each compact item cascades individually from the edge
+            alpha = 1f
+            translationX = 0f
+            scaleX = 1f
+            scaleY = 1f
+            compactColumn.animate().cancel()
+            compactColumn.alpha = 1f
+            compactColumn.translationX = 0f
+            compactColumn.scaleX = 1f
+            compactColumn.scaleY = 1f
+
+            val items = compactCascadeItems()
+            items.forEachIndexed { i, item ->
+                item.animate().cancel()
+                item.alpha = 0f
+                item.translationX = direction * dp(44)
+                item.scaleX = 0.90f
+                item.scaleY = 0.94f
+                item.animate()
+                    .withLayer()
+                    .alpha(1f)
+                    .translationX(0f)
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setStartDelay(i * 38L)
+                    .setDuration(280L)
+                    .setInterpolator(morphExpandInterpolator)
+                    .start()
+            }
+            postTransition(55L, gen) {
+                if (!isAnimatingOut) {
+                    compactPill.playLiquidRipple()
+                }
+            }
+        } else {
+            alpha = 0f
+            translationX = direction * dp(26)
+            scaleX = 0.86f
+            scaleY = 0.92f
+
+            animate()
+                .alpha(1f)
+                .setDuration(175L)
+                .setInterpolator(itemEntranceInterpolator)
+                .start()
+            slideSpring.animateToFinalPosition(0f)
+            scaleXSpring.animateToFinalPosition(1f)
+            scaleYSpring.animateToFinalPosition(1f)
+
             listOf(mediaPill, ringPill, notifPill, alarmPill).forEachIndexed { i, pill ->
                 postTransition((60 + i * 32).toLong(), gen) {
                     if (!isAnimatingOut) {
                         pill.playLiquidRipple()
                     }
-                }
-            }
-        } else {
-            postTransition(45L, gen) {
-                if (!isAnimatingOut) {
-                    compactPill.playLiquidRipple()
                 }
             }
         }
@@ -1016,19 +1071,43 @@ class GlassVolumePanelView @JvmOverloads constructor(
         updateEdgePivot()
 
         val direction = if (config.side == PanelSide.RIGHT) 1f else -1f
-        animate()
-            .withLayer()
-            .alpha(0f)
-            .translationX(direction * dp(32))
-            .scaleX(0.84f)
-            .scaleY(0.90f)
-            .setDuration(230L)
-            .setInterpolator(dismissInterpolator)
-            .withEndAction {
-                isAnimatingOut = false
-                onDone?.invoke()
+
+        if (!isExpanded) {
+            val items = compactCascadeItems()
+            items.forEachIndexed { i, item ->
+                item.animate().cancel()
+                val anim = item.animate()
+                    .withLayer()
+                    .alpha(0f)
+                    .translationX(direction * dp(44))
+                    .scaleX(0.90f)
+                    .scaleY(0.94f)
+                    .setStartDelay(i * 34L)
+                    .setDuration(200L)
+                    .setInterpolator(dismissInterpolator)
+                if (i == items.lastIndex) {
+                    anim.withEndAction {
+                        isAnimatingOut = false
+                        onDone?.invoke()
+                    }
+                }
+                anim.start()
             }
-            .start()
+        } else {
+            animate()
+                .withLayer()
+                .alpha(0f)
+                .translationX(direction * dp(32))
+                .scaleX(0.84f)
+                .scaleY(0.90f)
+                .setDuration(230L)
+                .setInterpolator(dismissInterpolator)
+                .withEndAction {
+                    isAnimatingOut = false
+                    onDone?.invoke()
+                }
+                .start()
+        }
     }
 
     fun scheduleDismiss() {

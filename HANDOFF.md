@@ -3,9 +3,13 @@
 ## Current State
 - Standalone Android + LSPosed module (`dev.hakim.glassvolume`) written from scratch in Kotlin.
 - Targets Samsung Galaxy S23 (`SM-S911B`), One UI 9 (Android 17), temporary root + LSPosed (`com.android.systemui` scope).
-- Current version: **`v1.1.9` (`versionCode = 119`)**, built and published automatically via GitHub Actions (`.github/workflows/build.yml`).
+- Current version: **`v1.1.10` (`versionCode = 120`)**, built and published automatically via GitHub Actions (`.github/workflows/build.yml`).
 
 ## Completed
+- **v1.1.10:**
+  - Implemented the staggered waterfall cascade appear/dismiss animation matching the user's reference video for compact mode (`compactPill` → `compactMoreBtn` → `compactRingerBtn` → `compactDndBtn`):
+    - Each item slides smoothly from/into the screen edge (`±44dp`) with a `38ms` enter / `34ms` exit stagger, gentle scale (`0.90f`/`0.94f`), and smooth opacity fade.
+    - `cancelDismissAndShow()` cancels and restores both parent and all 4 compact items seamlessly if a volume key is pressed mid-dismiss.
 - **v1.1.9:**
   - Confirmed the Vector log crash (`NullPointerException` in `GlassVolumePanelView.clearPendingTransitions()` during `<init>`) came from `v1.1.7` and is already fixed in `v1.1.8`; verified all class properties in `GlassVolumePanelView` are declared before `init {}`.
   - Hardened `VolumeHookEntry.removePanel()` to check `view.parent != null || view.windowToken != null` so a panel added before receiving a `windowToken` cannot remain stuck as "already been added to the window manager".

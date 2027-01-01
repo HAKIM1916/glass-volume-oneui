@@ -176,6 +176,7 @@ class GlassVolumePanelView @JvmOverloads constructor(
     init {
         clipChildren = false
         clipToPadding = false
+        setPadding(dp(6), dp(6), dp(6), dp(6))
         buildCompactLayout()
         buildExpandedLayout()
         applyConfig()
@@ -642,6 +643,7 @@ class GlassVolumePanelView @JvmOverloads constructor(
         transitionGeneration++
         cancelDismiss()
         morphSpring.cancel()
+        setMorphLayers(false)
         cancelChildAnimations()
         animate().cancel()
         slideSpring.cancel()
@@ -690,83 +692,93 @@ class GlassVolumePanelView @JvmOverloads constructor(
     }
 
     /**
-     * Drives compact column, expanded glass card, 4 staggered pills, and bottom controls
-     * from a single spring progress value (0f = compact, 1f = expanded) so every element
-     * shares the exact same physical momentum and reverses seamlessly mid-flight.
+     * Drives compact column, expanded glass card, 4 pills, and bottom controls from a single
+     * spring progress value (0f = compact, 1f = expanded) using clean edge-anchored scale + fade
+     * with NO moving clipPath slicing children in half and NO translucent double-outline ghosting.
      */
     private fun applyMorphFrame(rawP: Float) {
         val p = rawP.coerceIn(0f, 1f)
         val dir = if (config.side == PanelSide.RIGHT) 1f else -1f
         val showApps = appPills.isNotEmpty() && config.perAppVolume
 
-        // 1. Compact column glides softly inward into the expanding card & dissolves early
-        val compactAlpha = 1f - smoothstep(0f, 0.28f, p)
+        // 1. Compact column fades out cleanly BEFORE the expanded card builds full opacity
+        //    (eliminates double-outline overlap and compact buttons poking above/below the card)
+        val compactAlpha = 1f - smoothstep(0f, 0.24f, p)
         if (compactAlpha > 0.005f) {
             if (compactColumn.visibility != View.VISIBLE) compactColumn.visibility = View.VISIBLE
             compactColumn.pivotX = if (config.side == PanelSide.RIGHT) compactColumn.width.toFloat() else 0f
             compactColumn.pivotY = compactColumn.height * 0.5f
             compactColumn.alpha = compactAlpha
-            val compactT = (p / 0.35f).coerceIn(0f, 1f)
-            compactColumn.scaleX = 1f - 0.12f * compactT
-            compactColumn.scaleY = 1f - 0.06f * compactT
-            compactColumn.translationX = -dir * dp(18) * compactT
+            val compactT = (p / 0.28f).coerceIn(0f, 1f)
+            compactColumn.scaleX = 1f - 0.14f * compactT
+            compactColumn.scaleY = 1f - 0.08f * compactT
+            compactColumn.translationX = -dir * dp(8) * compactT
         } else {
             compactColumn.alpha = 0f
             if (compactColumn.visibility == View.VISIBLE) compactColumn.visibility = View.INVISIBLE
         }
 
-        // 2. Expanded glass card grows organically from the screen edge (preserving tiny spring overshoot)
-        val cardAlpha = smoothstep(0.02f, 0.26f, rawP)
-        if (cardAlpha > 0.005f || rawP > 0.01f) {
+        // 2. Expanded glass card stays COMPLETE (morphFraction = 1f) and scales smoothly from the
+        //    screen edge so rounded corners, pills, and buttons are NEVER sliced in half!
+        val cardAlpha = smoothstep(0.16f, 0.42f, rawP)
+        val cardT = smoothstep(0.08f, 1.0f, p)
+        if (cardAlpha > 0.005f) {
             if (cardContainer.visibility != View.VISIBLE) cardContainer.visibility = View.VISIBLE
+            cardContainer.morphFraction = 1f
             cardContainer.pivotX = if (config.side == PanelSide.RIGHT) cardContainer.width.toFloat() else 0f
             cardContainer.pivotY = cardContainer.height * 0.5f
             cardContainer.alpha = cardAlpha
-            cardContainer.morphFraction = p
-            // Subtle breathing scale carries the spring overshoot naturally
-            val overshoot = (rawP - 1f).coerceAtLeast(0f)
-            cardContainer.scaleX = 0.96f + 0.04f * p + overshoot * 0.18f
-            cardContainer.scaleY = 0.97f + 0.03f * p + overshoot * 0.12f
-            cardContainer.translationX = dir * dp(6) * (1f - p)
+            // Keep peak overshoot tiny (<= 1.8%) so it fits comfortably inside the 6dp window margin
+            val overshoot = (rawP - 1f).coerceIn(0f, 0.08f)
+            cardContainer.scaleX = 0.42f + 0.58f * cardT + overshoot * 0.22f
+            cardContainer.scaleY = 0.90f + 0.10f * cardT + overshoot * 0.15f
+            cardContainer.translationX = 0f
         } else {
             cardContainer.alpha = 0f
             if (cardContainer.visibility == View.VISIBLE) cardContainer.visibility = View.INVISIBLE
         }
 
-        // 3. Staggered wave of 4 volume pills carried by the exact same spring velocity
+        // 3. Subtle staggered fan-in for the 4 pills inside the intact scaling card
         val orderedPills = if (config.side == PanelSide.RIGHT) {
             listOf(alarmPill, notifPill, ringPill, mediaPill)
         } else {
             listOf(mediaPill, ringPill, notifPill, alarmPill)
         }
         orderedPills.forEachIndexed { i, pill ->
-            val start = 0.05f + i * 0.065f
-            val end = (start + 0.56f).coerceAtMost(1f)
+            val start = 0.18f + i * 0.045f
+            val end = (start + 0.42f).coerceAtMost(1f)
             val lp = smoothstep(start, end, p)
             pill.alpha = lp
-            pill.translationX = dir * dp(18) * (1f - lp)
-            pill.scaleX = 0.90f + 0.10f * lp
-            pill.scaleY = 0.92f + 0.08f * lp
+            pill.translationX = dir * dp(10) * (1f - lp)
+            pill.scaleX = 0.94f + 0.06f * lp
+            pill.scaleY = 0.94f + 0.06f * lp
         }
 
-        // 4. Bottom controls & active app pills rise smoothly in sync with the card
-        val ctrlP = smoothstep(0.14f, 0.72f, p)
+        // 4. Bottom controls & active app pills glide in softly in lockstep
+        val ctrlP = smoothstep(0.24f, 0.78f, p)
         bottomControlsRow.alpha = ctrlP
-        bottomControlsRow.translationY = dp(8) * (1f - ctrlP)
-        bottomControlsRow.scaleX = 0.92f + 0.08f * ctrlP
-        bottomControlsRow.scaleY = 0.92f + 0.08f * ctrlP
+        bottomControlsRow.translationY = dp(6) * (1f - ctrlP)
+        bottomControlsRow.scaleX = 0.94f + 0.06f * ctrlP
+        bottomControlsRow.scaleY = 0.94f + 0.06f * ctrlP
 
-        if (showApps && (appsRow.visibility == View.VISIBLE || p > 0.05f)) {
-            val appP = smoothstep(0.22f, 0.84f, p)
+        if (showApps && (appsRow.visibility == View.VISIBLE || p > 0.16f)) {
+            val appP = smoothstep(0.30f, 0.86f, p)
             appsHeader.visibility = View.VISIBLE
             appsRow.visibility = View.VISIBLE
             appsHeader.alpha = appP
             appsRow.alpha = appP
-            appsRow.translationY = dp(10) * (1f - appP)
+            appsRow.translationY = dp(8) * (1f - appP)
         }
     }
 
+    private fun setMorphLayers(enabled: Boolean) {
+        val type = if (enabled) View.LAYER_TYPE_HARDWARE else View.LAYER_TYPE_NONE
+        if (compactColumn.layerType != type) compactColumn.setLayerType(type, null)
+        if (cardContainer.layerType != type) cardContainer.setLayerType(type, null)
+    }
+
     private fun onMorphSettled() {
+        setMorphLayers(false)
         val showApps = isExpanded && appPills.isNotEmpty() && config.perAppVolume
         if (isExpanded) {
             morphProgress = 1f
@@ -811,10 +823,8 @@ class GlassVolumePanelView @JvmOverloads constructor(
             return
         }
 
-        val compactW = (compactColumn.width.toFloat().takeIf { it > 0f } ?: dp(66).toFloat()) - dp(8)
-        cardContainer.morphFromWidthPx = compactW.coerceAtLeast(dp(50).toFloat())
-
-        // Ensure both containers participate cleanly in layout during the spring morph
+        // Always keep cardContainer at full un-sliced shape during scale+fade morph
+        cardContainer.morphFraction = 1f
         if (compactColumn.visibility == View.GONE) compactColumn.visibility = View.INVISIBLE
         if (cardContainer.visibility == View.GONE) cardContainer.visibility = View.INVISIBLE
         if (showApps) {
@@ -822,20 +832,22 @@ class GlassVolumePanelView @JvmOverloads constructor(
             appsRow.visibility = View.VISIBLE
         }
 
+        setMorphLayers(true)
+
         // Apply starting frame if spring isn't already in motion
         if (!morphSpring.isRunning) {
             morphProgress = if (isExpanded) 0f else 1f
             applyMorphFrame(morphProgress)
         }
 
-        // Tune spring feel: supple liquid momentum on expand, crisp cushioned settle on collapse
+        // Tune spring feel: supple liquid bloom on expand, crisp cushioned tuck on collapse
         morphSpring.spring?.apply {
             if (isExpanded) {
-                stiffness = 340f
-                dampingRatio = 0.78f
+                stiffness = 300f
+                dampingRatio = 0.80f
             } else {
-                stiffness = 440f
-                dampingRatio = 0.88f
+                stiffness = 360f
+                dampingRatio = 0.86f
             }
         }
         morphSpring.animateToFinalPosition(if (isExpanded) 1f else 0f)
@@ -848,12 +860,12 @@ class GlassVolumePanelView @JvmOverloads constructor(
                 listOf(mediaPill, ringPill, notifPill, alarmPill)
             }
             orderedPills.forEachIndexed { i, pill ->
-                postTransition(75L + i * 28L, gen) {
+                postTransition(110L + i * 26L, gen) {
                     if (isExpanded) pill.playLiquidRipple()
                 }
             }
         } else {
-            postTransition(140L, gen) {
+            postTransition(160L, gen) {
                 if (!isExpanded) compactPill.playLiquidRipple()
             }
         }

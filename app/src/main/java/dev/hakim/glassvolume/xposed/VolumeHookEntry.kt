@@ -778,7 +778,7 @@ class VolumeHookEntry : IXposedHookLoadPackage {
         ).apply {
             title = OUR_WINDOW_TITLE
             gravity = gravityH or Gravity.CENTER_VERTICAL
-            x = (10 * density).toInt()
+            x = (4 * density).toInt()
             y = offsetY
             blurBehindRadius = if (useBlur) config.blurRadiusPx else 0
         }

@@ -3,9 +3,15 @@
 ## Current State
 - Standalone Android + LSPosed module (`dev.hakim.glassvolume`) written from scratch in Kotlin.
 - Targets Samsung Galaxy S23 (`SM-S911B`), One UI 9 (Android 17), temporary root + LSPosed (`com.android.systemui` scope).
-- Current version: **`v1.2.3` (`versionCode = 124`)**, built and published automatically via GitHub Actions (`.github/workflows/build.yml`).
+- Current version: **`v1.2.4` (`versionCode = 125`)**, built and published automatically via GitHub Actions (`.github/workflows/build.yml`).
 
 ## Completed
+- **v1.2.4:**
+  - Fixed all visual artifacts seen in `v1.2.3` 10fps transition capture (`GlassVolumePanelView.kt`, `VolumeHookEntry.kt`):
+    - Eliminated half-sliced pills and bottom buttons caused by `GlassOuterCard`'s moving `clipPath` by keeping `cardContainer` whole (`morphFraction = 1f`) and scaling smoothly (`scaleX 0.42 → 1.0`, `scaleY 0.90 → 1.0`) from the screen edge.
+    - Eliminated double-outline ghosting and compact buttons poking above/below the card by separating alpha handoff (`compactColumn`: `0.00–0.24`, `cardContainer`: `0.16–0.42`).
+    - Added `6dp` internal overshoot padding on `GlassVolumePanelView` (with `x = 4dp` in `VolumeHookEntry.kt` to preserve screen-edge position) and capped peak spring overshoot scale so card borders never clip against `WindowManager`.
+    - Enabled temporary `LAYER_TYPE_HARDWARE` during `morphSpring` only (cleared cleanly in `onMorphSettled()` and `cancelPanelAnimations()`).
 - **v1.2.3:**
   - Replaced uncoordinated `ValueAnimator` + `ViewPropertyAnimator` expand/collapse with a **single unified `SpringAnimation` (`morphSpring`)** in `GlassVolumePanelView.kt`:
     - One continuous physics progress (`0f` = compact, `1f` = expanded) drives `compactColumn` (gliding softly inward and dissolving), `GlassOuterCard` (width, height, corner radius, subtle breathing scale carrying spring overshoot), all 4 staggered pills (`smoothstep` wave offsets carried by the exact same spring velocity), `bottomControlsRow`, and `appsRow`.

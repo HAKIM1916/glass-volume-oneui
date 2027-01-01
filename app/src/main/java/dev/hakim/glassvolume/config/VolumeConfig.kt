@@ -14,6 +14,19 @@ enum class AnimationPreset(val stiffness: Float, val dampingRatio: Float) {
     }
 }
 
+enum class ExpandAnimationStyle {
+    GLASS_MORPH,
+    LIQUID_SPRING,
+    WATERFALL,
+    SCALE_BLOOM,
+    SILK_SLIDE;
+
+    companion object {
+        fun fromName(name: String?): ExpandAnimationStyle =
+            entries.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: GLASS_MORPH
+    }
+}
+
 enum class PanelSide {
     RIGHT, LEFT;
 
@@ -26,6 +39,7 @@ enum class PanelSide {
 data class VolumeConfig(
     val enabled: Boolean = true,
     val preset: AnimationPreset = AnimationPreset.FLUID,
+    val expandStyle: ExpandAnimationStyle = ExpandAnimationStyle.GLASS_MORPH,
     val stiffness: Float = AnimationPreset.FLUID.stiffness,
     val dampingRatio: Float = AnimationPreset.FLUID.dampingRatio,
     val elasticStretch: Boolean = true,
@@ -43,6 +57,7 @@ data class VolumeConfig(
         prefs.edit()
             .putBoolean(KEY_ENABLED, enabled)
             .putString(KEY_PRESET, preset.name)
+            .putString(KEY_EXPAND_STYLE, expandStyle.name)
             .putFloat(KEY_STIFFNESS, stiffness)
             .putFloat(KEY_DAMPING, dampingRatio)
             .putBoolean(KEY_ELASTIC, elasticStretch)
@@ -64,6 +79,7 @@ data class VolumeConfig(
 
         private const val KEY_ENABLED = "enabled"
         private const val KEY_PRESET = "preset"
+        private const val KEY_EXPAND_STYLE = "expand_style"
         private const val KEY_STIFFNESS = "stiffness"
         private const val KEY_DAMPING = "damping"
         private const val KEY_ELASTIC = "elastic"
@@ -91,6 +107,9 @@ data class VolumeConfig(
             return VolumeConfig(
                 enabled = prefs.getBoolean(KEY_ENABLED, true),
                 preset = preset,
+                expandStyle = ExpandAnimationStyle.fromName(
+                    prefs.getString(KEY_EXPAND_STYLE, ExpandAnimationStyle.GLASS_MORPH.name)
+                ),
                 stiffness = prefs.getFloat(KEY_STIFFNESS, preset.stiffness).coerceIn(180f, 1200f),
                 dampingRatio = prefs.getFloat(KEY_DAMPING, preset.dampingRatio).coerceIn(0.35f, 1.0f),
                 elasticStretch = prefs.getBoolean(KEY_ELASTIC, true),

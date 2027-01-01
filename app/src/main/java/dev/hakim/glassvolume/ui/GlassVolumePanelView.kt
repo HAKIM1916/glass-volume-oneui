@@ -26,6 +26,7 @@ import android.widget.TextView
 import androidx.dynamicanimation.animation.DynamicAnimation
 import androidx.dynamicanimation.animation.SpringAnimation
 import androidx.dynamicanimation.animation.SpringForce
+import dev.hakim.glassvolume.config.ExpandAnimationStyle
 import dev.hakim.glassvolume.config.PanelSide
 import dev.hakim.glassvolume.config.VolumeConfig
 import java.util.Locale
@@ -147,6 +148,9 @@ class GlassVolumePanelView @JvmOverloads constructor(
     // Declared BEFORE init {} because init calls updateModeVisibility(animate = false).
     private val morphExpandInterpolator = PathInterpolator(0.22f, 1.0f, 0.36f, 1.0f)
     private val morphCollapseInterpolator = PathInterpolator(0.32f, 0.0f, 0.15f, 1.0f)
+    private val liquidSpringExpandInterpolator = PathInterpolator(0.18f, 1.32f, 0.34f, 1.0f)
+    private val bloomExpandInterpolator = PathInterpolator(0.16f, 1.0f, 0.30f, 1.0f)
+    private val silkSlideInterpolator = PathInterpolator(0.25f, 1.0f, 0.50f, 1.0f)
     private val itemEntranceInterpolator = PathInterpolator(0.20f, 0.90f, 0.25f, 1.0f)
     private val dismissInterpolator = PathInterpolator(0.38f, 0.0f, 0.78f, 0.18f)
     private val pendingTransitionRunnables = mutableListOf<Runnable>()
@@ -691,6 +695,7 @@ class GlassVolumePanelView @JvmOverloads constructor(
 
         if (isExpanded) {
             val fromW = compactColumn.width.toFloat().takeIf { it > 0f } ?: dp(62).toFloat()
+            val style = config.expandStyle
             val cardAlreadyLive = cardContainer.visibility == View.VISIBLE &&
                 cardContainer.width > 0 &&
                 cardContainer.height > 0 &&
@@ -713,14 +718,22 @@ class GlassVolumePanelView @JvmOverloads constructor(
                     .start()
 
                 val remaining = (1f - cardContainer.morphFraction).coerceIn(0f, 1f)
-                val dur = (remaining * 380f).toLong().coerceIn(140L, 420L)
+                val dur = (remaining * 340f).toLong().coerceIn(140L, 380L)
                 cardContainer.animate()
                     .alpha(1f)
-                    .setDuration(90L)
+                    .translationX(0f)
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setDuration(140L)
+                    .setInterpolator(morphExpandInterpolator)
                     .start()
                 morphAnimator = ValueAnimator.ofFloat(cardContainer.morphFraction, 1f).apply {
                     duration = dur
-                    interpolator = morphExpandInterpolator
+                    interpolator = if (style == ExpandAnimationStyle.LIQUID_SPRING) {
+                        liquidSpringExpandInterpolator
+                    } else {
+                        morphExpandInterpolator
+                    }
                     addUpdateListener { va ->
                         if (gen != transitionGeneration) return@addUpdateListener
                         cardContainer.morphFraction = va.animatedValue as Float
@@ -731,8 +744,7 @@ class GlassVolumePanelView @JvmOverloads constructor(
                 return
             }
 
-            // Fresh expand from compact state:
-            // Start the glass shell morph IMMEDIATELY at t=0 so there is ZERO blank gap!
+            // Dismiss compact column immediately so all styles feel responsive with ZERO blank gap
             compactColumn.pivotX = if (config.side == PanelSide.RIGHT) compactColumn.width.toFloat() else 0f
             compactColumn.pivotY = compactColumn.height * 0.5f
             compactColumn.animate()
@@ -749,45 +761,160 @@ class GlassVolumePanelView @JvmOverloads constructor(
                 }
                 .start()
 
-            // Show expanded card immediately at compact width, anchored to the exact same edge.
+            // Anchor card pivot to screen edge for Bloom / Spring / Slide styles
+            cardContainer.pivotX = if (config.side == PanelSide.RIGHT) cardContainer.width.toFloat() else 0f
+            cardContainer.pivotY = cardContainer.height * 0.5f
             cardContainer.morphFromWidthPx = fromW
-            cardContainer.morphFraction = 0f
-            cardContainer.alpha = 1f
-            cardContainer.translationX = 0f
-            cardContainer.scaleX = 1f
-            cardContainer.scaleY = 1f
             cardContainer.visibility = View.VISIBLE
 
-            // Stage inner items hidden (and GlassOuterCard.dispatchDraw strictly clips them to cardRect)
-            orderedPills.forEach { pill ->
-                pill.alpha = 0f
-                pill.translationX = dir * dp(12)
-                pill.scaleX = 0.92f
-                pill.scaleY = 0.94f
-            }
-            bottomControlsRow.alpha = 0f
-            bottomControlsRow.translationX = dir * dp(10)
-            bottomControlsRow.scaleX = 0.95f
-            bottomControlsRow.scaleY = 0.95f
-            if (showApps) {
-                appsHeader.alpha = 0f
-                appsRow.alpha = 0f
-                appsRow.translationX = dir * dp(10)
-            }
+            when (style) {
+                ExpandAnimationStyle.GLASS_MORPH, ExpandAnimationStyle.LIQUID_SPRING -> {
+                    val isSpring = style == ExpandAnimationStyle.LIQUID_SPRING
+                    cardContainer.morphFraction = 0f
+                    cardContainer.alpha = 1f
+                    cardContainer.translationX = 0f
+                    cardContainer.scaleX = if (isSpring) 0.96f else 1f
+                    cardContainer.scaleY = if (isSpring) 0.94f else 1f
 
-            morphAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
-                duration = 360L
-                interpolator = morphExpandInterpolator
-                addUpdateListener { va ->
-                    if (gen != transitionGeneration) return@addUpdateListener
-                    cardContainer.morphFraction = va.animatedValue as Float
+                    orderedPills.forEach { pill ->
+                        pill.alpha = 0f
+                        pill.translationX = dir * dp(if (isSpring) 16 else 12)
+                        pill.scaleX = if (isSpring) 0.86f else 0.92f
+                        pill.scaleY = if (isSpring) 0.86f else 0.94f
+                    }
+                    bottomControlsRow.alpha = 0f
+                    bottomControlsRow.translationX = dir * dp(10)
+                    bottomControlsRow.scaleX = if (isSpring) 0.88f else 0.95f
+                    bottomControlsRow.scaleY = if (isSpring) 0.88f else 0.95f
+                    if (showApps) {
+                        appsHeader.alpha = 0f
+                        appsRow.alpha = 0f
+                        appsRow.translationX = dir * dp(10)
+                    }
+
+                    if (isSpring) {
+                        cardContainer.animate()
+                            .scaleX(1f)
+                            .scaleY(1f)
+                            .setDuration(400L)
+                            .setInterpolator(liquidSpringExpandInterpolator)
+                            .start()
+                    }
+                    morphAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+                        duration = if (isSpring) 420L else 360L
+                        interpolator = if (isSpring) liquidSpringExpandInterpolator else morphExpandInterpolator
+                        addUpdateListener { va ->
+                            if (gen != transitionGeneration) return@addUpdateListener
+                            cardContainer.morphFraction = (va.animatedValue as Float).coerceIn(0f, 1f)
+                        }
+                        start()
+                    }
+                    animateExpandedContentsIn(gen, orderedPills, showApps, baseDelayMs = if (isSpring) 45L else 55L)
                 }
-                start()
-            }
 
-            animateExpandedContentsIn(gen, orderedPills, showApps, baseDelayMs = 55L)
+                ExpandAnimationStyle.WATERFALL -> {
+                    // Instant crisp card shell fade + domino pill cascade from the screen edge
+                    cardContainer.morphFraction = 1f
+                    cardContainer.alpha = 0f
+                    cardContainer.translationX = dir * dp(10)
+                    cardContainer.scaleX = 1f
+                    cardContainer.scaleY = 1f
+                    cardContainer.animate()
+                        .alpha(1f)
+                        .translationX(0f)
+                        .setDuration(150L)
+                        .setInterpolator(morphExpandInterpolator)
+                        .start()
+
+                    orderedPills.forEachIndexed { i, pill ->
+                        pill.alpha = 0f
+                        pill.translationX = dir * dp(38)
+                        pill.scaleX = 0.88f
+                        pill.scaleY = 0.94f
+                        val delay = i * 52L
+                        pill.animate()
+                            .alpha(1f)
+                            .translationX(0f)
+                            .scaleX(1f)
+                            .scaleY(1f)
+                            .setStartDelay(delay)
+                            .setDuration(290L)
+                            .setInterpolator(morphExpandInterpolator)
+                            .start()
+                        postTransition(delay + 75L, gen) {
+                            if (isExpanded) pill.playLiquidRipple()
+                        }
+                    }
+                    bottomControlsRow.alpha = 0f
+                    bottomControlsRow.translationX = dir * dp(24)
+                    bottomControlsRow.scaleX = 0.92f
+                    bottomControlsRow.scaleY = 0.92f
+                    bottomControlsRow.animate()
+                        .alpha(1f)
+                        .translationX(0f)
+                        .scaleX(1f)
+                        .scaleY(1f)
+                        .setStartDelay(110L)
+                        .setDuration(260L)
+                        .setInterpolator(morphExpandInterpolator)
+                        .start()
+                    if (showApps) {
+                        appsHeader.alpha = 0f
+                        appsRow.alpha = 0f
+                        appsRow.translationX = dir * dp(20)
+                        appsHeader.animate().alpha(1f).setStartDelay(140L).setDuration(220L).start()
+                        appsRow.animate().alpha(1f).translationX(0f).setStartDelay(155L).setDuration(250L).start()
+                    }
+                }
+
+                ExpandAnimationStyle.SCALE_BLOOM -> {
+                    // Graceful edge-anchored bloom (scale + fade) with zero horizontal drag
+                    cardContainer.morphFraction = 1f
+                    cardContainer.alpha = 0f
+                    cardContainer.translationX = 0f
+                    cardContainer.scaleX = 0.72f
+                    cardContainer.scaleY = 0.78f
+                    resetChildTransforms()
+                    cardContainer.animate()
+                        .withLayer()
+                        .alpha(1f)
+                        .scaleX(1f)
+                        .scaleY(1f)
+                        .setDuration(320L)
+                        .setInterpolator(bloomExpandInterpolator)
+                        .start()
+                    orderedPills.forEachIndexed { i, pill ->
+                        postTransition((70 + i * 26).toLong(), gen) {
+                            if (isExpanded) pill.playLiquidRipple()
+                        }
+                    }
+                }
+
+                ExpandAnimationStyle.SILK_SLIDE -> {
+                    // Ultra-clean 120Hz One UI / iOS edge slide at full card dimensions
+                    cardContainer.morphFraction = 1f
+                    cardContainer.alpha = 0f
+                    cardContainer.translationX = dir * dp(48)
+                    cardContainer.scaleX = 1f
+                    cardContainer.scaleY = 1f
+                    resetChildTransforms()
+                    cardContainer.animate()
+                        .withLayer()
+                        .alpha(1f)
+                        .translationX(0f)
+                        .setDuration(260L)
+                        .setInterpolator(silkSlideInterpolator)
+                        .start()
+                    orderedPills.forEachIndexed { i, pill ->
+                        postTransition((55 + i * 22).toLong(), gen) {
+                            if (isExpanded) pill.playLiquidRipple()
+                        }
+                    }
+                }
+            }
         } else {
             // Collapse from expanded back to compact:
+            val style = config.expandStyle
             val targetCompactW = compactColumn.width.toFloat().takeIf { it > 0f } ?: dp(62).toFloat()
             val cardVisible = cardContainer.visibility == View.VISIBLE && cardContainer.alpha > 0.05f
 
@@ -813,62 +940,152 @@ class GlassVolumePanelView @JvmOverloads constructor(
             // Keep compact column ready underneath during handoff (no blank flash!)
             compactColumn.visibility = View.INVISIBLE
             cardContainer.morphFromWidthPx = targetCompactW
+            cardContainer.pivotX = if (config.side == PanelSide.RIGHT) cardContainer.width.toFloat() else 0f
+            cardContainer.pivotY = cardContainer.height * 0.5f
 
-            // Phase 1 (0..115ms): crisply tuck & fade inner expanded items inside the clipped card
-            val reversePills = orderedPills.asReversed()
-            reversePills.forEachIndexed { i, pill ->
-                pill.animate()
-                    .alpha(0f)
-                    .translationX(dir * dp(10))
-                    .scaleX(0.92f)
-                    .scaleY(0.94f)
-                    .setStartDelay(i * 12L)
-                    .setDuration(95L)
-                    .setInterpolator(morphCollapseInterpolator)
-                    .start()
-            }
-            bottomControlsRow.animate()
-                .alpha(0f)
-                .translationX(dir * dp(8))
-                .setStartDelay(0L)
-                .setDuration(90L)
-                .setInterpolator(morphCollapseInterpolator)
-                .start()
-            if (appsHeader.visibility == View.VISIBLE) {
-                appsHeader.animate().alpha(0f).setDuration(85L).start()
-                appsRow.animate().alpha(0f).translationX(dir * dp(8)).setDuration(90L).start()
-            }
-
-            // Phase 2 (0..260ms): smoothly retract the clipped glass shell back to compact width
-            val collapseDur = (cardContainer.morphFraction * 260f).toLong().coerceIn(130L, 260L)
-            morphAnimator = ValueAnimator.ofFloat(cardContainer.morphFraction, 0f).apply {
-                duration = collapseDur
-                interpolator = morphCollapseInterpolator
-                addUpdateListener { va ->
-                    if (gen != transitionGeneration) return@addUpdateListener
-                    cardContainer.morphFraction = va.animatedValue as Float
+            val handoffDelay: Long
+            when (style) {
+                ExpandAnimationStyle.SCALE_BLOOM -> {
+                    val dur = 220L
+                    handoffDelay = 115L
+                    cardContainer.animate()
+                        .withLayer()
+                        .alpha(0f)
+                        .scaleX(0.74f)
+                        .scaleY(0.80f)
+                        .setDuration(dur)
+                        .setInterpolator(dismissInterpolator)
+                        .withEndAction {
+                            if (gen != transitionGeneration) return@withEndAction
+                            cardContainer.visibility = View.GONE
+                            cardContainer.alpha = 1f
+                            cardContainer.scaleX = 1f
+                            cardContainer.scaleY = 1f
+                            cardContainer.morphFraction = 1f
+                            resetChildTransforms()
+                        }
+                        .start()
                 }
-                withEndActionCompat {
-                    if (gen != transitionGeneration) return@withEndActionCompat
-                    cardContainer.visibility = View.GONE
-                    cardContainer.alpha = 1f
-                    cardContainer.morphFraction = 1f
-                    resetChildTransforms()
+
+                ExpandAnimationStyle.SILK_SLIDE -> {
+                    val dur = 210L
+                    handoffDelay = 105L
+                    cardContainer.animate()
+                        .withLayer()
+                        .alpha(0f)
+                        .translationX(dir * dp(44))
+                        .setDuration(dur)
+                        .setInterpolator(dismissInterpolator)
+                        .withEndAction {
+                            if (gen != transitionGeneration) return@withEndAction
+                            cardContainer.visibility = View.GONE
+                            cardContainer.alpha = 1f
+                            cardContainer.translationX = 0f
+                            cardContainer.morphFraction = 1f
+                            resetChildTransforms()
+                        }
+                        .start()
                 }
-                start()
+
+                ExpandAnimationStyle.WATERFALL -> {
+                    val reversePills = orderedPills.asReversed()
+                    reversePills.forEachIndexed { i, pill ->
+                        pill.animate()
+                            .alpha(0f)
+                            .translationX(dir * dp(32))
+                            .scaleX(0.90f)
+                            .scaleY(0.94f)
+                            .setStartDelay(i * 34L)
+                            .setDuration(150L)
+                            .setInterpolator(dismissInterpolator)
+                            .start()
+                    }
+                    bottomControlsRow.animate()
+                        .alpha(0f)
+                        .translationX(dir * dp(20))
+                        .setDuration(120L)
+                        .setInterpolator(dismissInterpolator)
+                        .start()
+                    if (appsHeader.visibility == View.VISIBLE) {
+                        appsHeader.animate().alpha(0f).setDuration(100L).start()
+                        appsRow.animate().alpha(0f).translationX(dir * dp(18)).setDuration(120L).start()
+                    }
+                    handoffDelay = 140L
+                    cardContainer.animate()
+                        .alpha(0f)
+                        .translationX(dir * dp(10))
+                        .setStartDelay(80L)
+                        .setDuration(165L)
+                        .setInterpolator(dismissInterpolator)
+                        .withEndAction {
+                            if (gen != transitionGeneration) return@withEndAction
+                            cardContainer.visibility = View.GONE
+                            cardContainer.alpha = 1f
+                            cardContainer.translationX = 0f
+                            cardContainer.morphFraction = 1f
+                            resetChildTransforms()
+                        }
+                        .start()
+                }
+
+                ExpandAnimationStyle.GLASS_MORPH, ExpandAnimationStyle.LIQUID_SPRING -> {
+                    val reversePills = orderedPills.asReversed()
+                    reversePills.forEachIndexed { i, pill ->
+                        pill.animate()
+                            .alpha(0f)
+                            .translationX(dir * dp(10))
+                            .scaleX(0.92f)
+                            .scaleY(0.94f)
+                            .setStartDelay(i * 12L)
+                            .setDuration(95L)
+                            .setInterpolator(morphCollapseInterpolator)
+                            .start()
+                    }
+                    bottomControlsRow.animate()
+                        .alpha(0f)
+                        .translationX(dir * dp(8))
+                        .setStartDelay(0L)
+                        .setDuration(90L)
+                        .setInterpolator(morphCollapseInterpolator)
+                        .start()
+                    if (appsHeader.visibility == View.VISIBLE) {
+                        appsHeader.animate().alpha(0f).setDuration(85L).start()
+                        appsRow.animate().alpha(0f).translationX(dir * dp(8)).setDuration(90L).start()
+                    }
+
+                    val baseDur = if (style == ExpandAnimationStyle.LIQUID_SPRING) 280f else 260f
+                    val collapseDur = (cardContainer.morphFraction * baseDur).toLong().coerceIn(130L, 280L)
+                    handoffDelay = (collapseDur - 125L).coerceAtLeast(60L)
+                    morphAnimator = ValueAnimator.ofFloat(cardContainer.morphFraction, 0f).apply {
+                        duration = collapseDur
+                        interpolator = morphCollapseInterpolator
+                        addUpdateListener { va ->
+                            if (gen != transitionGeneration) return@addUpdateListener
+                            cardContainer.morphFraction = va.animatedValue as Float
+                        }
+                        withEndActionCompat {
+                            if (gen != transitionGeneration) return@withEndActionCompat
+                            cardContainer.visibility = View.GONE
+                            cardContainer.alpha = 1f
+                            cardContainer.morphFraction = 1f
+                            resetChildTransforms()
+                        }
+                        start()
+                    }
+                    postTransition(handoffDelay, gen) {
+                        if (isExpanded) return@postTransition
+                        cardContainer.animate()
+                            .alpha(0f)
+                            .setDuration(125L)
+                            .setInterpolator(morphCollapseInterpolator)
+                            .start()
+                    }
+                }
             }
 
-            // Phase 3: cross-fade compact column IN while the shell is still visibly wrapping its width
-            // (eliminates the blank gap seen between expanded card and compact pill)
-            val handoffDelay = (collapseDur - 125L).coerceAtLeast(60L)
+            // Cross-fade compact column IN during handoff so there is NEVER a blank gap
             postTransition(handoffDelay, gen) {
                 if (isExpanded) return@postTransition
-                cardContainer.animate()
-                    .alpha(0f)
-                    .setDuration(125L)
-                    .setInterpolator(morphCollapseInterpolator)
-                    .start()
-
                 compactColumn.pivotX = if (config.side == PanelSide.RIGHT) compactColumn.width.toFloat() else 0f
                 compactColumn.pivotY = compactColumn.height * 0.5f
                 compactColumn.alpha = 0f

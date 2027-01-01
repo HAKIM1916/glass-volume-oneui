@@ -143,6 +143,13 @@ class GlassVolumePanelView @JvmOverloads constructor(
 
     private val appPills = mutableListOf<SpringVolumePill>()
 
+    // Silky ease-out curves: gradual organic launch, unhurried floating settle (no early jump)
+    // Declared BEFORE init {} because init calls updateModeVisibility(animate = false).
+    private val morphExpandInterpolator = PathInterpolator(0.20f, 0.0f, 0.05f, 1.0f)
+    private val morphCollapseInterpolator = PathInterpolator(0.30f, 0.0f, 0.12f, 1.0f)
+    private val itemEntranceInterpolator = PathInterpolator(0.18f, 0.86f, 0.24f, 1.0f)
+    private val pendingTransitionRunnables = mutableListOf<Runnable>()
+
     init {
         clipChildren = false
         clipToPadding = false
@@ -556,12 +563,6 @@ class GlassVolumePanelView @JvmOverloads constructor(
         interactingViews.clear()
         updateModeVisibility(animate = false)
     }
-
-    // Silky ease-out curves: gradual organic launch, unhurried floating settle (no early jump)
-    private val morphExpandInterpolator = PathInterpolator(0.20f, 0.0f, 0.05f, 1.0f)
-    private val morphCollapseInterpolator = PathInterpolator(0.30f, 0.0f, 0.12f, 1.0f)
-    private val itemEntranceInterpolator = PathInterpolator(0.18f, 0.86f, 0.24f, 1.0f)
-    private val pendingTransitionRunnables = mutableListOf<Runnable>()
 
     private fun postTransition(delayMs: Long, gen: Int, action: () -> Unit) {
         val r = object : Runnable {

@@ -565,7 +565,7 @@ class VolumeHookEntry : IXposedHookLoadPackage {
             }
         }
 
-        val wasHidden = panel.windowToken == null
+        val wasHidden = panel.parent == null && panel.windowToken == null
         panel.config = config
         if (wasHidden) {
             panel.resetToCompact()

@@ -3,9 +3,12 @@
 ## Current State
 - Standalone Android + LSPosed module (`dev.hakim.glassvolume`) written from scratch in Kotlin.
 - Targets Samsung Galaxy S23 (`SM-S911B`), One UI 9 (Android 17), temporary root + LSPosed (`com.android.systemui` scope).
-- Current version: **`v1.1.7` (`versionCode = 117`)**, built and published automatically via GitHub Actions (`.github/workflows/build.yml`).
+- Current version: **`v1.1.8` (`versionCode = 118`)**, built and published automatically via GitHub Actions (`.github/workflows/build.yml`).
 
 ## Completed
+- **v1.1.8:**
+  - Fixed immediate startup crash (`NullPointerException` in `GlassVolumePanelView.clearPendingTransitions()` during `<init>`) by moving `pendingTransitionRunnables`, `morphExpandInterpolator`, `morphCollapseInterpolator`, and `itemEntranceInterpolator` above the `init {}` block.
+  - Guarded `showGlassPanelOnMain()` with `panel.parent == null && panel.windowToken == null` to prevent `View has already been added to the window manager` errors seen in Vector logs.
 - **v1.1.7:**
   - Fixed expand/collapse graphics overlap in `GlassVolumePanelView`:
     - Added strict rounded-rect `clipPath` in `GlassOuterCard.dispatchDraw()` and moved specular rim drawing on top so pills, app sliders, and bottom buttons can never poke outside the morphing card border.

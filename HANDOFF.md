@@ -3,9 +3,14 @@
 ## Current State
 - Standalone Android + LSPosed module (`dev.hakim.glassvolume`) written from scratch in Kotlin.
 - Targets Samsung Galaxy S23 (`SM-S911B`), One UI 9 (Android 17), temporary root + LSPosed (`com.android.systemui` scope).
-- Current version: **`v1.2.8` (`versionCode = 129`)**, built and published automatically via GitHub Actions (`.github/workflows/build.yml`).
+- Current version: **`v1.2.9` (`versionCode = 130`)**, built and published automatically via GitHub Actions (`.github/workflows/build.yml`).
 
 ## Completed
+- **v1.2.9:**
+  - Fixed expanded panel close distortion uncovered by `Screen_Recording_20270101_204935_One UI Home_1.mp4`:
+    - **Eliminated right-edge slicing during expanded dismiss/open (`GlassVolumePanelView.kt`):** Kept `translationX = 0f` (instead of `direction * dp(32)` / `dp(26)`) so the edge-pivoted card scales and fades cleanly inside `WindowManager` overlay bounds without getting clipped at the screen edge.
+    - **Eliminated 1-frame full-opacity flash on teardown (`VolumeHookEntry.kt`):** Hid the panel (`alpha = 0f`, `View.INVISIBLE`) before `wm.removeView()` instead of resetting `alpha = 1f` and transforms prior to removal; restored clean visible state right before `wm.addView()`.
+  - Removed the **Active Apps** (per-app volume) feature completely across `GlassVolumePanelView.kt`, `VolumeHookEntry.kt`, `VolumeConfig.kt`, `MainActivity.kt`, and EN/AR `strings.xml`.
 - **v1.2.8:**
   - Fixed empty hollow dark box distortion seen at `00:00` of the `v1.2.7` Gallery screen recording (`GlassVolumePanelView.kt`):
     - Root cause: `cardContainer` began fading in at `p = 0.16` while the 4 pills and bottom controls started at `p = 0.22–0.34`, multiplying `cardContainer.alpha * 0f` and displaying an empty translucent rounded rectangle before the pills appeared.
@@ -86,8 +91,8 @@
 - **v1.1.0–v1.1.5:** Liquid Bezier wave + sparkle particles, compact single-pill mode, R8 shrinking (~2.15 MB), `VOLUME_CHANGED_ACTION` receiver, version-scoped `CrashGuard`, Zygote Looper NPE fix, One UI 9 `VolumePanelWindow` interception, direct `sdkmanager` API 35 CI workflow.
 
 ## Next Suggested Steps on Device
-1. Install `GlassVolume-OneUI-v1.2.7.apk` from GitHub Releases and verify LSPosed scope `com.android.systemui`.
-2. Tap **Restart SystemUI** inside the app (CrashGuard is version-scoped so upgrading to `128` automatically resets prior faults).
-3. Test rapid expand/collapse transitions (including tapping mid-animation) and verify zero overlap or protruding borders.
+1. Install `GlassVolume-OneUI-v1.2.9.apk` from GitHub Releases and verify LSPosed scope `com.android.systemui`.
+2. Tap **Restart SystemUI** inside the app (CrashGuard is version-scoped so upgrading to `130` automatically resets prior faults).
+3. Test rapid expand/collapse transitions (including tapping mid-animation and tapping outside to close while expanded) and verify zero edge clipping, zero 1-frame flash, and no Active Apps section.
 4. Test repeated Volume Up / Down presses (including at `0` and max) across different apps to confirm Samsung's stock panel never flashes on top.
 5. If any One UI 9 build still leaks a stock window, copy the **Diagnostics Report** and check LSPosed logs for `GlassVolumeOneUI: Intercepted` / `Suppressed WMG.updateViewLayout`.

@@ -36,8 +36,7 @@ data class VolumeConfig(
     val side: PanelSide = PanelSide.RIGHT,
     val verticalPositionPercent: Int = 46,
     val timeoutMs: Int = 3500,
-    val keysAlwaysSystem: Boolean = false,
-    val perAppVolume: Boolean = true
+    val keysAlwaysSystem: Boolean = false
 ) {
     fun saveTo(prefs: SharedPreferences) {
         prefs.edit()
@@ -54,7 +53,6 @@ data class VolumeConfig(
             .putInt(KEY_HEIGHT, verticalPositionPercent)
             .putInt(KEY_TIMEOUT, timeoutMs)
             .putBoolean(KEY_KEYS_SYSTEM, keysAlwaysSystem)
-            .putBoolean(KEY_PER_APP, perAppVolume)
             .apply()
     }
 
@@ -75,7 +73,6 @@ data class VolumeConfig(
         private const val KEY_HEIGHT = "height"
         private const val KEY_TIMEOUT = "timeout"
         private const val KEY_KEYS_SYSTEM = "keys_system"
-        private const val KEY_PER_APP = "per_app"
 
         @Suppress("DEPRECATION")
         fun getAppPrefs(context: Context): SharedPreferences {
@@ -101,8 +98,7 @@ data class VolumeConfig(
                 side = PanelSide.fromName(prefs.getString(KEY_SIDE, PanelSide.RIGHT.name)),
                 verticalPositionPercent = prefs.getInt(KEY_HEIGHT, 46).coerceIn(20, 80),
                 timeoutMs = prefs.getInt(KEY_TIMEOUT, 3500).coerceIn(1500, 8000),
-                keysAlwaysSystem = prefs.getBoolean(KEY_KEYS_SYSTEM, false),
-                perAppVolume = prefs.getBoolean(KEY_PER_APP, true)
+                keysAlwaysSystem = prefs.getBoolean(KEY_KEYS_SYSTEM, false)
             )
         }
     }

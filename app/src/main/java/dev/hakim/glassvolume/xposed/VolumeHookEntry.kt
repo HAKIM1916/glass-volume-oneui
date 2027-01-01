@@ -6,10 +6,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.pm.PackageManager
 import android.graphics.PixelFormat
 import android.media.AudioManager
-import android.media.session.MediaSessionManager
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
@@ -26,7 +24,6 @@ import de.robv.android.xposed.XposedHelpers
 import de.robv.android.xposed.callbacks.XC_LoadPackage
 import dev.hakim.glassvolume.config.PanelSide
 import dev.hakim.glassvolume.config.VolumeConfig
-import dev.hakim.glassvolume.ui.AppVolumeItem
 import dev.hakim.glassvolume.ui.GlassVolumePanelView
 
 class VolumeHookEntry : IXposedHookLoadPackage {
@@ -719,9 +716,6 @@ class VolumeHookEntry : IXposedHookLoadPackage {
                     notifManager.setInterruptionFilter(next)
                 }
             }
-            view.onAppVolumeChange = { pkg, level ->
-                applyPerAppVolume(audio, pkg, level)
-            }
             view.onRequestDismiss = {
                 removePanel()
             }
@@ -731,6 +725,13 @@ class VolumeHookEntry : IXposedHookLoadPackage {
         panel.config = config
         if (wasHidden) {
             panel.resetToCompact()
+            // Restore clean visible state BEFORE addView (we keep alpha=0f/INVISIBLE on remove
+            // so SurfaceFlinger never flashes a full-opacity frame during window teardown).
+            panel.visibility = View.VISIBLE
+            panel.alpha = 1f
+            panel.translationX = 0f
+            panel.scaleX = 1f
+            panel.scaleY = 1f
         }
 
         val mediaLevel = if (activeStream == AudioManager.STREAM_MUSIC && streamLevelOverride != null) {
@@ -761,9 +762,6 @@ class VolumeHookEntry : IXposedHookLoadPackage {
         panel.setActiveStream(activeStream, animate = shouldAnimateLevels)
         panel.setRingerMode(audio.ringerMode)
         panel.setDndEnabled(notifManager.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL)
-        if (wasHidden) {
-            panel.setActiveApps(discoverActiveApps(appCtx, audio))
-        }
 
         val density = appCtx.resources.displayMetrics.density
         val screenH = appCtx.resources.displayMetrics.heightPixels
@@ -842,49 +840,11 @@ class VolumeHookEntry : IXposedHookLoadPackage {
         val wm = windowManager ?: return
         lastLayoutKey = null
         view.cancelPanelAnimations()
-        view.alpha = 1f
-        view.translationX = 0f
-        view.scaleX = 1f
-        view.scaleY = 1f
+        // Hide before removeView so SurfaceFlinger never composites a 1-frame full-opacity flash.
+        view.alpha = 0f
+        view.visibility = View.INVISIBLE
         if (view.parent != null || view.windowToken != null) {
             runCatching { wm.removeView(view) }
-        }
-    }
-
-    private fun discoverActiveApps(context: Context, audio: AudioManager): List<AppVolumeItem> {
-        return runCatching {
-            val msm = context.getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
-            val sessions = runCatching { msm.getActiveSessions(null) }.getOrDefault(emptyList())
-            val pm = context.packageManager
-            sessions.map { it.packageName }
-                .distinct()
-                .take(4)
-                .map { pkg ->
-                    val label = runCatching {
-                        val ai = pm.getApplicationInfo(pkg, PackageManager.ApplicationInfoFlags.of(0))
-                        pm.getApplicationLabel(ai).toString()
-                    }.getOrDefault(pkg.substringAfterLast('.'))
-                    val level = readPerAppVolume(audio, pkg)
-                    AppVolumeItem(pkg, label, level, 100)
-                }
-        }.getOrDefault(emptyList())
-    }
-
-    private fun readPerAppVolume(audio: AudioManager, packageName: String): Int {
-        return runCatching {
-            val method = audio.javaClass.getMethod("semGetAppVolume", String::class.java)
-            (method.invoke(audio, packageName) as? Int)?.coerceIn(0, 100) ?: 100
-        }.getOrDefault(100)
-    }
-
-    private fun applyPerAppVolume(audio: AudioManager, packageName: String, level: Int) {
-        runCatching {
-            val method = audio.javaClass.getMethod(
-                "semSetAppVolume",
-                String::class.java,
-                Int::class.javaPrimitiveType
-            )
-            method.invoke(audio, packageName, level.coerceIn(0, 100))
         }
     }
 }

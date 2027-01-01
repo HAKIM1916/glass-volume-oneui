@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">الصوت الزجاجي</string>
-    <string name="xposed_description">لوحة صوت زجاجية بأنميشن Spring وضبابية حية وتحكم بصوت التطبيقات لهاتف Galaxy S23 (One UI 9).</string>
+    <string name="xposed_description">لوحة صوت زجاجية بأنميشن Spring وضبابية حية لهاتف Galaxy S23 (One UI 9).</string>
     <string name="status_active">نشط داخل SystemUI</string>
     <string name="status_waiting">بانتظار SystemUI</string>
     <string name="status_subtitle_active">تم تحميل وحدة LSPosed · آمن للروت المؤقت</string>
@@ -30,7 +30,6 @@
     <string name="section_features">مزايا الصوت</string>
     <string name="label_enable_module">تفعيل لوحة الصوت الزجاجية</string>
     <string name="label_keys_system">أزرار الصوت تتحكم بصوت النظام دائماً</string>
-    <string name="label_per_app">تحكم منفصل بصوت التطبيقات (حتى 4)</string>
     <string name="section_system">الروت المؤقت والنظام</string>
     <string name="btn_restart_sysui">إعادة تشغيل SystemUI</string>
     <string name="btn_reset_crash_guard">تصفير حارس الانهيار</string>
@@ -47,7 +46,6 @@
     <string name="mode_vibrate">اهتزاز</string>
     <string name="mode_mute">صامت</string>
     <string name="label_dnd">عدم الإزعاج</string>
-    <string name="label_apps">التطبيقات النشطة</string>
     <string name="report_title">تقرير تشخيص الصوت الزجاجي</string>
     <string name="btn_copy">نسخ</string>
     <string name="btn_close">إغلاق</string>

@@ -26,7 +26,6 @@ import com.google.android.material.slider.Slider
 import dev.hakim.glassvolume.config.AnimationPreset
 import dev.hakim.glassvolume.config.PanelSide
 import dev.hakim.glassvolume.config.VolumeConfig
-import dev.hakim.glassvolume.ui.AppVolumeItem
 import dev.hakim.glassvolume.ui.GlassVolumePanelView
 import dev.hakim.glassvolume.xposed.BlurHelper
 import dev.hakim.glassvolume.xposed.CrashGuard
@@ -171,13 +170,6 @@ class MainActivity : AppCompatActivity() {
             previewPanel = GlassVolumePanelView(this@MainActivity).apply {
                 this.config = this@MainActivity.config.copy(timeoutMs = 60_000)
                 setStreamLevels(4, 15, 0, 15, 0, 15, 6, 15, animate = false)
-                setActiveApps(
-                    listOf(
-                        AppVolumeItem("com.spotify.music", "Spot", 82),
-                        AppVolumeItem("com.google.android.youtube", "YT", 65),
-                        AppVolumeItem("org.telegram.messenger", "TG", 50)
-                    )
-                )
             }
             val previewGravity = Gravity.CENTER_VERTICAL or
                 if (config.side == PanelSide.RIGHT) Gravity.END else Gravity.START
@@ -343,9 +335,6 @@ class MainActivity : AppCompatActivity() {
             }
             addSwitchRow(this, getString(R.string.label_keys_system), config.keysAlwaysSystem) { on ->
                 updateConfig { it.copy(keysAlwaysSystem = on) }
-            }
-            addSwitchRow(this, getString(R.string.label_per_app), config.perAppVolume) { on ->
-                updateConfig { it.copy(perAppVolume = on) }
             }
         }
     }

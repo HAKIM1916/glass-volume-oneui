@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Violet glass background -->
+    <path
+        android:fillColor="#1A1530"
+        android:pathData="M0,0h108v108h-108z" />
+    <!-- Glowing pill outline -->
+    <path
+        android:fillColor="#3A2D6E"
+        android:pathData="M34,24 C34,19.6 37.6,16 42,16 L66,16 C70.4,16 74,19.6 74,24 L74,84 C74,88.4 70.4,92 66,92 L42,92 C37.6,92 34,88.4 34,84 Z" />
+    <!-- Liquid white fill level -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M38,48 L70,48 L70,82 C70,85.3 67.3,88 64,88 L44,88 C40.7,88 38,85.3 38,82 Z" />
+    <!-- Top specular glass arc -->
+    <path
+        android:strokeColor="#9B7BFF"
+        android:strokeWidth="2.5"
+        android:pathData="M41,24 L67,24"
+        android:strokeLineCap="round" />
+    <!-- Minimal speaker wave glyph -->
+    <path
+        android:fillColor="#1A1530"
+        android:pathData="M48,64 L52,64 L57,59 L57,77 L52,72 L48,72 Z" />
+    <path
+        android:strokeColor="#1A1530"
+        android:strokeWidth="2.2"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000"
+        android:pathData="M61,64 C63,66 63,70 61,72" />
+</vector>

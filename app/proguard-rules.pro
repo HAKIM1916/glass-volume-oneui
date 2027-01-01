@@ -1,0 +1,2 @@
+-keep class dev.hakim.glassvolume.xposed.** { *; }
+-dontwarn de.robv.android.xposed.**

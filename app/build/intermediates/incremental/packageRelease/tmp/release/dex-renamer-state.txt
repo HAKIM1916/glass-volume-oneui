@@ -1,0 +1,4 @@
+#Fri Jan 01 05:21:06 UTC 2027
+base.0=/home/antigravity/HAKIM1916/glass-volume-oneui/app/build/intermediates/dex/release/mergeDexRelease/classes.dex
+path.0=classes.dex
+renamed.0=classes.dex

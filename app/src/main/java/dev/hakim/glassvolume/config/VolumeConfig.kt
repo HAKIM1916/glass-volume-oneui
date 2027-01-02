@@ -23,21 +23,11 @@ enum class PanelSide {
     }
 }
 
-enum class ExpandAnimationStyle {
-    MORPH, CASCADE, POP, CURTAIN, SLIDE;
-
-    companion object {
-        fun fromName(name: String?): ExpandAnimationStyle =
-            entries.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: MORPH
-    }
-}
-
 data class VolumeConfig(
     val enabled: Boolean = true,
     val preset: AnimationPreset = AnimationPreset.FLUID,
     val stiffness: Float = AnimationPreset.FLUID.stiffness,
     val dampingRatio: Float = AnimationPreset.FLUID.dampingRatio,
-    val expandStyle: ExpandAnimationStyle = ExpandAnimationStyle.MORPH,
     val elasticStretch: Boolean = true,
     val specularShimmer: Boolean = true,
     val hapticsEnabled: Boolean = true,
@@ -54,7 +44,6 @@ data class VolumeConfig(
             .putString(KEY_PRESET, preset.name)
             .putFloat(KEY_STIFFNESS, stiffness)
             .putFloat(KEY_DAMPING, dampingRatio)
-            .putString(KEY_EXPAND_STYLE, expandStyle.name)
             .putBoolean(KEY_ELASTIC, elasticStretch)
             .putBoolean(KEY_SHIMMER, specularShimmer)
             .putBoolean(KEY_HAPTICS, hapticsEnabled)
@@ -75,7 +64,6 @@ data class VolumeConfig(
         private const val KEY_PRESET = "preset"
         private const val KEY_STIFFNESS = "stiffness"
         private const val KEY_DAMPING = "damping"
-        private const val KEY_EXPAND_STYLE = "expand_style"
         private const val KEY_ELASTIC = "elastic"
         private const val KEY_SHIMMER = "shimmer"
         private const val KEY_HAPTICS = "haptics"
@@ -102,9 +90,6 @@ data class VolumeConfig(
                 preset = preset,
                 stiffness = prefs.getFloat(KEY_STIFFNESS, preset.stiffness).coerceIn(180f, 1200f),
                 dampingRatio = prefs.getFloat(KEY_DAMPING, preset.dampingRatio).coerceIn(0.35f, 1.0f),
-                expandStyle = ExpandAnimationStyle.fromName(
-                    prefs.getString(KEY_EXPAND_STYLE, ExpandAnimationStyle.MORPH.name)
-                ),
                 elasticStretch = prefs.getBoolean(KEY_ELASTIC, true),
                 specularShimmer = prefs.getBoolean(KEY_SHIMMER, true),
                 hapticsEnabled = prefs.getBoolean(KEY_HAPTICS, true),

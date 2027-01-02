@@ -25,7 +25,6 @@ import android.widget.LinearLayout
 import androidx.dynamicanimation.animation.DynamicAnimation
 import androidx.dynamicanimation.animation.SpringAnimation
 import androidx.dynamicanimation.animation.SpringForce
-import dev.hakim.glassvolume.config.ExpandAnimationStyle
 import dev.hakim.glassvolume.config.PanelSide
 import dev.hakim.glassvolume.config.VolumeConfig
 import java.util.Locale
@@ -720,161 +719,58 @@ class GlassVolumePanelView @JvmOverloads constructor(
     private fun applyMorphFrame(rawP: Float) {
         val p = rawP.coerceIn(0f, 1f)
         val dir = if (config.side == PanelSide.RIGHT) 1f else -1f
-        val style = config.expandStyle
 
-        // 1. Compact column glides gently inward and fades out crisply (0.00 -> 0.20)
-        val compactEnd = when (style) {
-            ExpandAnimationStyle.SLIDE -> 0.24f
-            ExpandAnimationStyle.CURTAIN -> 0.18f
-            else -> 0.20f
-        }
-        val compactAlpha = 1f - smoothstep(0f, compactEnd, p)
+        // 1. Compact column tucks away quickly and cleanly so there is never a muddy double-image
+        val compactAlpha = 1f - smoothstep(0f, 0.16f, p)
         if (compactAlpha > 0.005f) {
             if (compactColumn.visibility != View.VISIBLE) compactColumn.visibility = View.VISIBLE
             compactColumn.pivotX = if (config.side == PanelSide.RIGHT) compactColumn.width.toFloat() else 0f
             compactColumn.pivotY = compactColumn.height * 0.5f
             compactColumn.alpha = compactAlpha
-            val compactT = (p / compactEnd).coerceIn(0f, 1f)
-            when (style) {
-                ExpandAnimationStyle.CURTAIN -> {
-                    compactColumn.scaleX = 1f - 0.06f * compactT
-                    compactColumn.scaleY = 1f - 0.34f * compactT
-                    compactColumn.translationX = 0f
-                }
-                ExpandAnimationStyle.SLIDE -> {
-                    compactColumn.scaleX = 1f - 0.05f * compactT
-                    compactColumn.scaleY = 1f - 0.02f * compactT
-                    compactColumn.translationX = dir * dp(18) * compactT
-                }
-                ExpandAnimationStyle.POP -> {
-                    compactColumn.scaleX = 1f - 0.22f * compactT
-                    compactColumn.scaleY = 1f - 0.16f * compactT
-                    compactColumn.translationX = -dir * dp(4) * compactT
-                }
-                else -> {
-                    compactColumn.scaleX = 1f - 0.10f * compactT
-                    compactColumn.scaleY = 1f - 0.05f * compactT
-                    compactColumn.translationX = -dir * dp(6) * compactT
-                }
-            }
+            val compactT = (p / 0.16f).coerceIn(0f, 1f)
+            compactColumn.scaleX = 1f - 0.08f * compactT
+            compactColumn.scaleY = 1f - 0.06f * compactT
+            compactColumn.translationX = -dir * dp(4) * compactT
         } else {
             compactColumn.alpha = 0f
             if (compactColumn.visibility == View.VISIBLE) compactColumn.visibility = View.INVISIBLE
         }
 
-        // 2. Expanded glass card blooms in with pills already visible inside (>= 0.68 alpha),
-        //    so a hollow empty dark rectangle can NEVER appear.
-        val cardAlpha = smoothstep(0.12f, 0.32f, rawP)
-        val cardT = smoothstep(0.06f, 1.0f, p)
+        // 2. Expanded glass card glides/blooms out as ONE intact, crisp Liquid Glass unit
+        //    (no needle-squished scaleX, no hollow empty box, subtle organic overshoot <= 1.2%)
+        val cardAlpha = smoothstep(0.08f, 0.28f, rawP)
+        val cardT = smoothstep(0.0f, 1.0f, p)
         if (cardAlpha > 0.005f) {
             if (cardContainer.visibility != View.VISIBLE) cardContainer.visibility = View.VISIBLE
             cardContainer.morphFraction = 1f
             cardContainer.pivotX = if (config.side == PanelSide.RIGHT) cardContainer.width.toFloat() else 0f
             cardContainer.pivotY = cardContainer.height * 0.5f
             cardContainer.alpha = cardAlpha
-            // Keep peak overshoot subtle so card borders stay inside the 6dp window padding
-            val overshoot = (rawP - 1f).coerceIn(0f, 0.08f)
-            when (style) {
-                ExpandAnimationStyle.MORPH -> {
-                    cardContainer.scaleX = 0.64f + 0.36f * cardT + overshoot * 0.20f
-                    cardContainer.scaleY = 0.94f + 0.06f * cardT + overshoot * 0.12f
-                    cardContainer.translationX = 0f
-                }
-                ExpandAnimationStyle.CASCADE -> {
-                    cardContainer.scaleX = 0.78f + 0.22f * cardT + overshoot * 0.14f
-                    cardContainer.scaleY = 0.95f + 0.05f * cardT + overshoot * 0.10f
-                    cardContainer.translationX = 0f
-                }
-                ExpandAnimationStyle.POP -> {
-                    cardContainer.scaleX = 0.50f + 0.50f * cardT + overshoot * 0.24f
-                    cardContainer.scaleY = 0.74f + 0.26f * cardT + overshoot * 0.20f
-                    cardContainer.translationX = 0f
-                }
-                ExpandAnimationStyle.CURTAIN -> {
-                    cardContainer.scaleX = 0.80f + 0.20f * cardT + overshoot * 0.10f
-                    cardContainer.scaleY = 0.40f + 0.60f * cardT + overshoot * 0.16f
-                    cardContainer.translationX = 0f
-                }
-                ExpandAnimationStyle.SLIDE -> {
-                    cardContainer.scaleX = 0.92f + 0.08f * cardT
-                    cardContainer.scaleY = 0.98f + 0.02f * cardT
-                    cardContainer.translationX = dir * dp(18) * (1f - cardT)
-                }
-            }
+            val overshoot = (rawP - 1f).coerceIn(0f, 0.06f)
+            cardContainer.scaleX = 0.84f + 0.16f * cardT + overshoot * 0.18f
+            cardContainer.scaleY = 0.89f + 0.11f * cardT + overshoot * 0.16f
+            cardContainer.translationX = 0f
         } else {
             cardContainer.alpha = 0f
             if (cardContainer.visibility == View.VISIBLE) cardContainer.visibility = View.INVISIBLE
         }
 
-        // 3. Style-matched pill choreography inside the intact scaling card.
-        //    Base alpha >= 0.68 guarantees the card never looks hollow on early frames.
-        val orderedPills = if (config.side == PanelSide.RIGHT) {
-            listOf(alarmPill, notifPill, ringPill, mediaPill)
-        } else {
-            listOf(mediaPill, ringPill, notifPill, alarmPill)
+        // 3. Keep all 4 pills + bottom controls united at crisp full opacity inside the card
+        //    with just a whisper of breathing scale (no jittery stagger, no horizontal separation).
+        val innerT = smoothstep(0.04f, 0.88f, p)
+        val innerScale = 0.96f + 0.04f * innerT
+        listOf(mediaPill, ringPill, notifPill, alarmPill).forEach { pill ->
+            pill.alpha = 1f
+            pill.translationX = 0f
+            pill.translationY = 0f
+            pill.scaleX = 1f
+            pill.scaleY = innerScale
         }
-        orderedPills.forEachIndexed { i, pill ->
-            when (style) {
-                ExpandAnimationStyle.CASCADE -> {
-                    val start = 0.08f + i * 0.09f
-                    val end = (start + 0.36f).coerceAtMost(1f)
-                    val lp = smoothstep(start, end, p)
-                    pill.alpha = 0.68f + 0.32f * lp
-                    pill.translationX = dir * dp(18) * (1f - lp)
-                    pill.translationY = dp(6) * (1f - lp)
-                    pill.scaleX = 0.90f + 0.10f * lp
-                    pill.scaleY = 0.88f + 0.12f * lp
-                }
-                ExpandAnimationStyle.POP -> {
-                    val start = 0.06f + i * 0.045f
-                    val end = (start + 0.32f).coerceAtMost(1f)
-                    val lp = smoothstep(start, end, p)
-                    val sign = if (i % 2 == 0) 1f else -1f
-                    pill.alpha = 0.72f + 0.28f * lp
-                    pill.translationX = dir * dp(5) * (1f - lp)
-                    pill.translationY = sign * dp(8) * (1f - lp)
-                    pill.scaleX = 0.86f + 0.14f * lp
-                    pill.scaleY = 0.86f + 0.14f * lp
-                }
-                ExpandAnimationStyle.CURTAIN -> {
-                    val start = 0.08f + i * 0.025f
-                    val end = (start + 0.38f).coerceAtMost(1f)
-                    val lp = smoothstep(start, end, p)
-                    pill.alpha = 0.72f + 0.28f * lp
-                    pill.translationX = 0f
-                    pill.translationY = dp(10) * (1f - lp)
-                    pill.scaleX = 0.94f + 0.06f * lp
-                    pill.scaleY = 0.76f + 0.24f * lp
-                }
-                ExpandAnimationStyle.SLIDE -> {
-                    val start = 0.06f + i * 0.02f
-                    val end = (start + 0.30f).coerceAtMost(1f)
-                    val lp = smoothstep(start, end, p)
-                    pill.alpha = 0.78f + 0.22f * lp
-                    pill.translationX = dir * dp(8) * (1f - lp)
-                    pill.translationY = 0f
-                    pill.scaleX = 0.97f + 0.03f * lp
-                    pill.scaleY = 0.98f + 0.02f * lp
-                }
-                ExpandAnimationStyle.MORPH -> {
-                    val start = 0.10f + i * 0.03f
-                    val end = (start + 0.32f).coerceAtMost(1f)
-                    val lp = smoothstep(start, end, p)
-                    pill.alpha = 0.68f + 0.32f * lp
-                    pill.translationX = dir * dp(6) * (1f - lp)
-                    pill.translationY = 0f
-                    pill.scaleX = 0.95f + 0.05f * lp
-                    pill.scaleY = 0.95f + 0.05f * lp
-                }
-            }
-        }
-
-        // 4. Bottom controls glide in softly in lockstep (no hollow gap)
-        val ctrlP = smoothstep(0.12f, 0.56f, p)
-        bottomControlsRow.alpha = 0.68f + 0.32f * ctrlP
-        bottomControlsRow.translationY = dp(if (style == ExpandAnimationStyle.CASCADE) 9 else 4) * (1f - ctrlP)
-        bottomControlsRow.scaleX = 0.94f + 0.06f * ctrlP
-        bottomControlsRow.scaleY = 0.94f + 0.06f * ctrlP
+        bottomControlsRow.alpha = 1f
+        bottomControlsRow.translationX = 0f
+        bottomControlsRow.translationY = dp(3) * (1f - innerT)
+        bottomControlsRow.scaleX = innerScale
+        bottomControlsRow.scaleY = innerScale
     }
 
     private fun setMorphLayers(enabled: Boolean) {
@@ -944,29 +840,14 @@ class GlassVolumePanelView @JvmOverloads constructor(
                     applyMorphFrame(morphProgress)
                 }
 
-                // Tune spring feel per selected expand/collapse animation style
+                // Single silky Liquid Glass spring: organic bloom on open, crisp tuck on close
                 morphSpring.spring?.apply {
-                    when (config.expandStyle) {
-                        ExpandAnimationStyle.MORPH -> {
-                            stiffness = if (isExpanded) 320f else 380f
-                            dampingRatio = if (isExpanded) 0.82f else 0.88f
-                        }
-                        ExpandAnimationStyle.CASCADE -> {
-                            stiffness = if (isExpanded) 290f else 360f
-                            dampingRatio = if (isExpanded) 0.80f else 0.86f
-                        }
-                        ExpandAnimationStyle.POP -> {
-                            stiffness = if (isExpanded) 390f else 420f
-                            dampingRatio = if (isExpanded) 0.62f else 0.78f
-                        }
-                        ExpandAnimationStyle.CURTAIN -> {
-                            stiffness = if (isExpanded) 310f else 390f
-                            dampingRatio = if (isExpanded) 0.84f else 0.90f
-                        }
-                        ExpandAnimationStyle.SLIDE -> {
-                            stiffness = if (isExpanded) 440f else 460f
-                            dampingRatio = if (isExpanded) 0.92f else 0.94f
-                        }
+                    if (isExpanded) {
+                        stiffness = 380f
+                        dampingRatio = 0.78f
+                    } else {
+                        stiffness = 440f
+                        dampingRatio = 0.88f
                     }
                 }
                 morphSpring.animateToFinalPosition(if (isExpanded) 1f else 0f)

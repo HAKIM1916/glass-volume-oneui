@@ -720,57 +720,65 @@ class GlassVolumePanelView @JvmOverloads constructor(
         val p = rawP.coerceIn(0f, 1f)
         val dir = if (config.side == PanelSide.RIGHT) 1f else -1f
 
-        // 1. Compact column tucks away quickly and cleanly so there is never a muddy double-image
-        val compactAlpha = 1f - smoothstep(0f, 0.16f, p)
+        // 1. Compact column glides gently inward and fades out crisply (0.00 -> 0.20)
+        val compactAlpha = 1f - smoothstep(0f, 0.20f, p)
         if (compactAlpha > 0.005f) {
             if (compactColumn.visibility != View.VISIBLE) compactColumn.visibility = View.VISIBLE
             compactColumn.pivotX = if (config.side == PanelSide.RIGHT) compactColumn.width.toFloat() else 0f
             compactColumn.pivotY = compactColumn.height * 0.5f
             compactColumn.alpha = compactAlpha
-            val compactT = (p / 0.16f).coerceIn(0f, 1f)
-            compactColumn.scaleX = 1f - 0.08f * compactT
-            compactColumn.scaleY = 1f - 0.06f * compactT
-            compactColumn.translationX = -dir * dp(4) * compactT
+            val compactT = (p / 0.20f).coerceIn(0f, 1f)
+            compactColumn.scaleX = 1f - 0.10f * compactT
+            compactColumn.scaleY = 1f - 0.05f * compactT
+            compactColumn.translationX = -dir * dp(6) * compactT
         } else {
             compactColumn.alpha = 0f
             if (compactColumn.visibility == View.VISIBLE) compactColumn.visibility = View.INVISIBLE
         }
 
-        // 2. Expanded glass card glides/blooms out as ONE intact, crisp Liquid Glass unit
-        //    (no needle-squished scaleX, no hollow empty box, subtle organic overshoot <= 1.2%)
-        val cardAlpha = smoothstep(0.08f, 0.28f, rawP)
-        val cardT = smoothstep(0.0f, 1.0f, p)
+        // 2. Expanded glass card blooms in (0.14 -> 0.34) with its pills ALREADY visible inside,
+        //    so a hollow empty dark rectangle can NEVER appear.
+        val cardAlpha = smoothstep(0.14f, 0.34f, rawP)
+        val cardT = smoothstep(0.08f, 1.0f, p)
         if (cardAlpha > 0.005f) {
             if (cardContainer.visibility != View.VISIBLE) cardContainer.visibility = View.VISIBLE
             cardContainer.morphFraction = 1f
             cardContainer.pivotX = if (config.side == PanelSide.RIGHT) cardContainer.width.toFloat() else 0f
             cardContainer.pivotY = cardContainer.height * 0.5f
             cardContainer.alpha = cardAlpha
-            val overshoot = (rawP - 1f).coerceIn(0f, 0.06f)
-            cardContainer.scaleX = 0.84f + 0.16f * cardT + overshoot * 0.18f
-            cardContainer.scaleY = 0.89f + 0.11f * cardT + overshoot * 0.16f
+            // Keep peak overshoot tiny (<= 1.6%) so it fits comfortably inside the 6dp window margin
+            val overshoot = (rawP - 1f).coerceIn(0f, 0.08f)
+            cardContainer.scaleX = 0.64f + 0.36f * cardT + overshoot * 0.20f
+            cardContainer.scaleY = 0.94f + 0.06f * cardT + overshoot * 0.12f
             cardContainer.translationX = 0f
         } else {
             cardContainer.alpha = 0f
             if (cardContainer.visibility == View.VISIBLE) cardContainer.visibility = View.INVISIBLE
         }
 
-        // 3. Keep all 4 pills + bottom controls united at crisp full opacity inside the card
-        //    with just a whisper of breathing scale (no jittery stagger, no horizontal separation).
-        val innerT = smoothstep(0.04f, 0.88f, p)
-        val innerScale = 0.96f + 0.04f * innerT
-        listOf(mediaPill, ringPill, notifPill, alarmPill).forEach { pill ->
-            pill.alpha = 1f
-            pill.translationX = 0f
-            pill.translationY = 0f
-            pill.scaleX = 1f
-            pill.scaleY = innerScale
+        // 3. Subtle staggered fan-in for the 4 pills inside the intact scaling card.
+        //    Keep base alpha >= 0.68 so cardContainer NEVER looks hollow on the first frames.
+        val orderedPills = if (config.side == PanelSide.RIGHT) {
+            listOf(alarmPill, notifPill, ringPill, mediaPill)
+        } else {
+            listOf(mediaPill, ringPill, notifPill, alarmPill)
         }
-        bottomControlsRow.alpha = 1f
-        bottomControlsRow.translationX = 0f
-        bottomControlsRow.translationY = dp(3) * (1f - innerT)
-        bottomControlsRow.scaleX = innerScale
-        bottomControlsRow.scaleY = innerScale
+        orderedPills.forEachIndexed { i, pill ->
+            val start = 0.10f + i * 0.03f
+            val end = (start + 0.32f).coerceAtMost(1f)
+            val lp = smoothstep(start, end, p)
+            pill.alpha = 0.68f + 0.32f * lp
+            pill.translationX = dir * dp(6) * (1f - lp)
+            pill.scaleX = 0.95f + 0.05f * lp
+            pill.scaleY = 0.95f + 0.05f * lp
+        }
+
+        // 4. Bottom controls glide in softly in lockstep (no hollow gap)
+        val ctrlP = smoothstep(0.12f, 0.56f, p)
+        bottomControlsRow.alpha = 0.68f + 0.32f * ctrlP
+        bottomControlsRow.translationY = dp(4) * (1f - ctrlP)
+        bottomControlsRow.scaleX = 0.96f + 0.04f * ctrlP
+        bottomControlsRow.scaleY = 0.96f + 0.04f * ctrlP
     }
 
     private fun setMorphLayers(enabled: Boolean) {
@@ -840,13 +848,13 @@ class GlassVolumePanelView @JvmOverloads constructor(
                     applyMorphFrame(morphProgress)
                 }
 
-                // Single silky Liquid Glass spring: organic bloom on open, crisp tuck on close
+                // Tune spring feel: supple liquid bloom on expand, crisp cushioned tuck on collapse
                 morphSpring.spring?.apply {
                     if (isExpanded) {
-                        stiffness = 380f
-                        dampingRatio = 0.78f
+                        stiffness = 320f
+                        dampingRatio = 0.82f
                     } else {
-                        stiffness = 440f
+                        stiffness = 380f
                         dampingRatio = 0.88f
                     }
                 }

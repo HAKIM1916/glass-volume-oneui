@@ -32,6 +32,7 @@ import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import dev.hakim.glassvolume.config.AnimationPreset
+import dev.hakim.glassvolume.config.ExpandAnimationStyle
 import dev.hakim.glassvolume.config.PanelSide
 import dev.hakim.glassvolume.config.VolumeConfig
 import dev.hakim.glassvolume.ui.GlassVolumePanelView
@@ -577,7 +578,8 @@ class MainActivity : Activity() {
                             morphStiffness = def.morphStiffness,
                             morphDamping = def.morphDamping,
                             morphStartScaleX = def.morphStartScaleX,
-                            morphStartScaleY = def.morphStartScaleY
+                            morphStartScaleY = def.morphStartScaleY,
+                            expandAnimationStyle = def.expandAnimationStyle
                         )
                     }
                     toast(getString(R.string.toast_anim_reset))
@@ -592,6 +594,39 @@ class MainActivity : Activity() {
 
     private fun buildMorphCard(): View {
         return makeGlassCard().apply {
+            val styleButton = styledButton(
+                expandAnimationStyleLabel(config.expandAnimationStyle),
+                style = BtnStyle.GLASS
+            ) {}
+            styleButton.setOnClickListener {
+                if (config.hapticsEnabled) {
+                    styleButton.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                }
+                val styles = ExpandAnimationStyle.entries
+                val labels = styles.map(::expandAnimationStyleLabel).toTypedArray()
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle(R.string.label_expand_animation)
+                    .setSingleChoiceItems(labels, styles.indexOf(config.expandAnimationStyle)) { dialog, which ->
+                        val style = styles[which]
+                        updateConfig { it.copy(expandAnimationStyle = style) }
+                        dialog.dismiss()
+                        styleButton.text = expandAnimationStyleLabel(style)
+                    }
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .show()
+            }
+            addView(TextView(this@MainActivity).apply {
+                text = getString(R.string.label_expand_animation)
+                textSize = 13.5f
+                typeface = pixelTypeface(true)
+                setTextColor(color(R.color.text_primary))
+                setPadding(0, dp(2), 0, dp(8))
+            })
+            addView(styleButton, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ))
+            addDivider(this)
             addSliderRow(
                 this,
                 getString(R.string.label_morph_stiffness),
@@ -641,6 +676,14 @@ class MainActivity : Activity() {
                 }
             )
         }
+    }
+
+    private fun expandAnimationStyleLabel(style: ExpandAnimationStyle): String = when (style) {
+        ExpandAnimationStyle.MORPH -> getString(R.string.expand_style_morph)
+        ExpandAnimationStyle.RIPPLE_CASCADE -> getString(R.string.expand_style_ripple_cascade)
+        ExpandAnimationStyle.ACCORDION -> getString(R.string.expand_style_accordion)
+        ExpandAnimationStyle.FAN_OUT -> getString(R.string.expand_style_fan_out)
+        ExpandAnimationStyle.SOFT_POP -> getString(R.string.expand_style_soft_pop)
     }
 
     private fun buildGlassCard(): View {

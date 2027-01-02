@@ -3,9 +3,13 @@
 ## Current State
 - Standalone Android + LSPosed module (`dev.hakim.glassvolume`) written from scratch in Kotlin.
 - Targets Samsung Galaxy S23 (`SM-S911B`), One UI 9 (Android 17), temporary root + LSPosed (`com.android.systemui` scope).
-- Current version: **`v1.3.1` (`versionCode = 132`)**, built and published automatically via GitHub Actions (`.github/workflows/build.yml`).
+- Current version: **`v1.4.1` (`versionCode = 141`)**. Pushing the `v1.4.1` tag triggers the GitHub Actions release workflow (`.github/workflows/build.yml`).
 
 ## Completed
+- **v1.4.1:**
+  - Added five selectable compact-to-expanded animations for the four-stream panel: **Liquid Morph**, **Ripple Cascade**, **Glass Accordion**, **Fan-Out**, and **Soft Pop**.
+  - Persisted the selected style in shared preferences, added Arabic and English labels, and included the choice in animation reset.
+  - Bumped Android version metadata to `1.4.1` / `141`.
 - **v1.3.1:**
   - Redesigned the settings app UI (`MainActivity.kt`, `colors.xml`) with a cohesive **Liquid Glass / One UI 9** dark aesthetic while keeping the APK ultra-lightweight (~180 KB, zero AppCompat/Material deps):
     - Subtle top radial aurora glow (`AmbientGlowView`) on obsidian `#07070C`.
@@ -107,8 +111,8 @@
 - **v1.1.0–v1.1.5:** Liquid Bezier wave + sparkle particles, compact single-pill mode, R8 shrinking (~2.15 MB), `VOLUME_CHANGED_ACTION` receiver, version-scoped `CrashGuard`, Zygote Looper NPE fix, One UI 9 `VolumePanelWindow` interception, direct `sdkmanager` API 35 CI workflow.
 
 ## Next Suggested Steps on Device
-1. Install `GlassVolume-OneUI-v1.2.9.apk` from GitHub Releases and verify LSPosed scope `com.android.systemui`.
-2. Tap **Restart SystemUI** inside the app (CrashGuard is version-scoped so upgrading to `130` automatically resets prior faults).
-3. Test rapid expand/collapse transitions (including tapping mid-animation and tapping outside to close while expanded) and verify zero edge clipping, zero 1-frame flash, and no Active Apps section.
-4. Test repeated Volume Up / Down presses (including at `0` and max) across different apps to confirm Samsung's stock panel never flashes on top.
+1. Install `GlassVolume-OneUI-v1.4.1.apk` from GitHub Releases and verify LSPosed scope `com.android.systemui`.
+2. Try all five expansion styles in the app preview, including reversing direction mid-animation and switching the panel side.
+3. Confirm each style returns cleanly to the compact pill without clipping, blank frames, or stuck interaction.
+4. Test repeated Volume Up / Down presses (including at `0` and max) across apps to confirm Samsung's stock panel never flashes on top.
 5. If any One UI 9 build still leaks a stock window, copy the **Diagnostics Report** and check LSPosed logs for `GlassVolumeOneUI: Intercepted` / `Suppressed WMG.updateViewLayout`.

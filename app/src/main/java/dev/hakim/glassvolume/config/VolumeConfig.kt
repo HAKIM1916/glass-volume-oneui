@@ -23,6 +23,19 @@ enum class PanelSide {
     }
 }
 
+enum class ExpandAnimationStyle {
+    MORPH,
+    RIPPLE_CASCADE,
+    ACCORDION,
+    FAN_OUT,
+    SOFT_POP;
+
+    companion object {
+        fun fromName(name: String?): ExpandAnimationStyle =
+            entries.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: MORPH
+    }
+}
+
 data class VolumeConfig(
     val enabled: Boolean = true,
     val preset: AnimationPreset = AnimationPreset.FLUID,
@@ -41,6 +54,7 @@ data class VolumeConfig(
     val morphDamping: Float = 0.82f,
     val morphStartScaleX: Float = 0.64f,
     val morphStartScaleY: Float = 0.94f,
+    val expandAnimationStyle: ExpandAnimationStyle = ExpandAnimationStyle.MORPH,
     val blurRadiusPx: Int = 56,
     val opacityPercent: Int = 78,
     val side: PanelSide = PanelSide.RIGHT,
@@ -67,6 +81,7 @@ data class VolumeConfig(
             .putFloat(KEY_MORPH_DAMPING, morphDamping)
             .putFloat(KEY_MORPH_START_SCALE_X, morphStartScaleX)
             .putFloat(KEY_MORPH_START_SCALE_Y, morphStartScaleY)
+            .putString(KEY_EXPAND_ANIMATION_STYLE, expandAnimationStyle.name)
             .putInt(KEY_BLUR, blurRadiusPx)
             .putInt(KEY_OPACITY, opacityPercent)
             .putString(KEY_SIDE, side.name)
@@ -97,6 +112,7 @@ data class VolumeConfig(
         private const val KEY_MORPH_DAMPING = "morph_damping"
         private const val KEY_MORPH_START_SCALE_X = "morph_start_scale_x"
         private const val KEY_MORPH_START_SCALE_Y = "morph_start_scale_y"
+        private const val KEY_EXPAND_ANIMATION_STYLE = "expand_animation_style"
         private const val KEY_BLUR = "blur"
         private const val KEY_OPACITY = "opacity"
         private const val KEY_SIDE = "side"
@@ -133,6 +149,7 @@ data class VolumeConfig(
                 morphDamping = prefs.getFloat(KEY_MORPH_DAMPING, 0.82f).coerceIn(0.45f, 1.0f),
                 morphStartScaleX = prefs.getFloat(KEY_MORPH_START_SCALE_X, 0.64f).coerceIn(0.45f, 0.95f),
                 morphStartScaleY = prefs.getFloat(KEY_MORPH_START_SCALE_Y, 0.94f).coerceIn(0.70f, 1.0f),
+                expandAnimationStyle = ExpandAnimationStyle.fromName(prefs.getString(KEY_EXPAND_ANIMATION_STYLE, null)),
                 blurRadiusPx = prefs.getInt(KEY_BLUR, 56).coerceIn(0, 120),
                 opacityPercent = prefs.getInt(KEY_OPACITY, 78).coerceIn(30, 100),
                 side = PanelSide.fromName(prefs.getString(KEY_SIDE, PanelSide.RIGHT.name)),

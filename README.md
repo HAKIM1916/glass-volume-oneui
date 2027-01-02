@@ -14,10 +14,10 @@ Standalone open-source Glass Volume Panel LSPosed module focused on fluid spring
 - **Glass UI & Live Blur:**
   - ضبابية حية (Live Blur) عبر `Window.setBackgroundBlurRadius` مع fallback زجاجي كثيف إذا رفض Samsung الـ blur.
   - تخصيص الجهة (يمين / يسار)، الارتفاع العمودي، الشفافية، ومدة الاختفاء التلقائي.
-- **Multi-stream & Per-App Volume:**
-  - توسيع سلس (Spring Morph) للتحكم بـ الوسائط، الرنين، التنبيهات، والمنبه.
+- **Multi-stream Volume:**
+  - خمس حركات قابلة للاختيار لتوسيع اللوحة بين الصوت العادي وأربعة مسارات: **Liquid Morph** و**Ripple Cascade** و**Glass Accordion** و**Fan-Out** و**Soft Pop**.
+  - تحكم بـ الوسائط، الرنين، التنبيهات، والمنبه عبر أربع كبسولات.
   - أزرار سريعة لوضع الرنين (صوت / اهتزاز / صامت) وعدم الإزعاج (DND).
-  - تحكم منفصل بصوت التطبيقات النشطة (حتى 4 تطبيقات).
 - **آمن للروت المؤقت (Temp-Root Friendly):**
   - **حارس الانهيار (Crash Guard):** يعطّل الوحدة تلقائياً ويعيد لوحة Samsung الأصلية إذا تكررت 3 انهيارات خلال دقيقة.
   - زر **إعادة تشغيل SystemUI فقط** (`killall com.android.systemui`) بدون Reboot كامل حتى لا تفقد الروت المؤقت.
@@ -35,6 +35,7 @@ Standalone open-source Glass Volume Panel LSPosed module focused on fluid spring
 gradle assembleRelease
 ```
 المخرج يكون في: `app/build/outputs/apk/release/app-release.apk`
+الإصدار الحالي: **v1.4.1** (`versionCode 141`).
 
 ## الترخيص | License
 MIT License — open-source standalone project by `HAKIM1916`.

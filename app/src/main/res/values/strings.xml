@@ -31,11 +31,11 @@
     <string name="label_morph_scale_x">Start Width Ratio (Scale X)</string>
     <string name="label_morph_scale_y">Start Height Ratio (Scale Y)</string>
     <string name="label_expand_animation">Expansion Style</string>
-    <string name="expand_style_morph">Liquid Morph</string>
-    <string name="expand_style_ripple_cascade">Ripple Cascade</string>
-    <string name="expand_style_accordion">Glass Accordion</string>
-    <string name="expand_style_fan_out">Fan-Out</string>
-    <string name="expand_style_soft_pop">Soft Pop</string>
+    <string name="expand_style_spatial_morph">Spatial Morph</string>
+    <string name="expand_style_glass_unfold">Glass Unfold</string>
+    <string name="expand_style_elastic_sheet">Elastic Sheet</string>
+    <string name="expand_style_radial_bloom">Radial Bloom</string>
+    <string name="expand_style_momentum_rail">Momentum Rail</string>
     <string name="btn_reset_anim">Reset Animation Defaults</string>
     <string name="toast_anim_reset">Animation settings reset</string>
     <string name="section_glass">Glass Appearance</string>

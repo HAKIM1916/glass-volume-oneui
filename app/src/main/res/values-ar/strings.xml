@@ -31,11 +31,11 @@
     <string name="label_morph_scale_x">عرض البداية (Scale X)</string>
     <string name="label_morph_scale_y">ارتفاع البداية (Scale Y)</string>
     <string name="label_expand_animation">أسلوب التوسّع</string>
-    <string name="expand_style_morph">تحوّل سائل</string>
-    <string name="expand_style_ripple_cascade">تموّج متتابع</string>
-    <string name="expand_style_accordion">أكورديون زجاجي</string>
-    <string name="expand_style_fan_out">تفرّع مروحي</string>
-    <string name="expand_style_soft_pop">انبثاق ناعم</string>
+    <string name="expand_style_spatial_morph">تحوّل مكاني</string>
+    <string name="expand_style_glass_unfold">انفتاح زجاجي</string>
+    <string name="expand_style_elastic_sheet">صفحة مرنة</string>
+    <string name="expand_style_radial_bloom">ازدهار دائري</string>
+    <string name="expand_style_momentum_rail">مسار زخم</string>
     <string name="btn_reset_anim">إعادة ضبط إعدادات الأنميشن</string>
     <string name="toast_anim_reset">تمت إعادة ضبط إعدادات الأنميشن</string>
     <string name="section_glass">المظهر الزجاجي</string>

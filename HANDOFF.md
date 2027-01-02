@@ -3,9 +3,12 @@
 ## Current State
 - Standalone Android + LSPosed module (`dev.hakim.glassvolume`) written from scratch in Kotlin.
 - Targets Samsung Galaxy S23 (`SM-S911B`), One UI 9 (Android 17), temporary root + LSPosed (`com.android.systemui` scope).
-- Current version: **`v1.4.1` (`versionCode = 141`)**. Pushing the `v1.4.1` tag triggers the GitHub Actions release workflow (`.github/workflows/build.yml`).
+- Current version: **`v1.4.2` (`versionCode = 142`)**. Pushing the `v1.4.2` tag triggers the GitHub Actions release workflow (`.github/workflows/build.yml`).
 
 ## Completed
+- **v1.4.2:**
+  - Replaced the initial five generic expand styles with research-inspired modern motion styles: **Spatial Morph**, **Glass Unfold**, **Elastic Sheet**, **Radial Bloom**, and **Momentum Rail**.
+  - Added a critically damped close spring and preserved existing user selections through preference migration.
 - **v1.4.1:**
   - Added five selectable compact-to-expanded animations for the four-stream panel: **Liquid Morph**, **Ripple Cascade**, **Glass Accordion**, **Fan-Out**, and **Soft Pop**.
   - Persisted the selected style in shared preferences, added Arabic and English labels, and included the choice in animation reset.
@@ -111,7 +114,7 @@
 - **v1.1.0–v1.1.5:** Liquid Bezier wave + sparkle particles, compact single-pill mode, R8 shrinking (~2.15 MB), `VOLUME_CHANGED_ACTION` receiver, version-scoped `CrashGuard`, Zygote Looper NPE fix, One UI 9 `VolumePanelWindow` interception, direct `sdkmanager` API 35 CI workflow.
 
 ## Next Suggested Steps on Device
-1. Install `GlassVolume-OneUI-v1.4.1.apk` from GitHub Releases and verify LSPosed scope `com.android.systemui`.
+1. Install `GlassVolume-OneUI-v1.4.2.apk` from GitHub Releases and verify LSPosed scope `com.android.systemui`.
 2. Try all five expansion styles in the app preview, including reversing direction mid-animation and switching the panel side.
 3. Confirm each style returns cleanly to the compact pill without clipping, blank frames, or stuck interaction.
 4. Test repeated Volume Up / Down presses (including at `0` and max) across apps to confirm Samsung's stock panel never flashes on top.

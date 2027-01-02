@@ -725,11 +725,11 @@ class GlassVolumePanelView @JvmOverloads constructor(
         val dir = if (config.side == PanelSide.RIGHT) 1f else -1f
         val style = config.expandAnimationStyle
         val (compactFadeEnd, cardFadeStart, cardFadeEnd) = when (style) {
-            ExpandAnimationStyle.MORPH -> Triple(0.20f, 0.14f, 0.34f)
-            ExpandAnimationStyle.RIPPLE_CASCADE -> Triple(0.18f, 0.10f, 0.28f)
-            ExpandAnimationStyle.ACCORDION -> Triple(0.16f, 0.08f, 0.26f)
-            ExpandAnimationStyle.FAN_OUT -> Triple(0.26f, 0.18f, 0.38f)
-            ExpandAnimationStyle.SOFT_POP -> Triple(0.24f, 0.08f, 0.30f)
+            ExpandAnimationStyle.SPATIAL_MORPH -> Triple(0.18f, 0.10f, 0.30f)
+            ExpandAnimationStyle.GLASS_UNFOLD -> Triple(0.22f, 0.12f, 0.34f)
+            ExpandAnimationStyle.ELASTIC_SHEET -> Triple(0.16f, 0.08f, 0.28f)
+            ExpandAnimationStyle.RADIAL_BLOOM -> Triple(0.20f, 0.06f, 0.26f)
+            ExpandAnimationStyle.MOMENTUM_RAIL -> Triple(0.14f, 0.08f, 0.32f)
         }
 
         // 1. Hand off from the compact controls into the selected expanded style.
@@ -756,25 +756,25 @@ class GlassVolumePanelView @JvmOverloads constructor(
             cardContainer.morphFraction = 1f
             cardContainer.pivotX = if (config.side == PanelSide.RIGHT) cardContainer.width.toFloat() else 0f
             cardContainer.pivotY = when (style) {
-                ExpandAnimationStyle.ACCORDION -> 0f
+                ExpandAnimationStyle.GLASS_UNFOLD -> 0f
                 else -> cardContainer.height * 0.5f
             }
             cardContainer.alpha = cardAlpha
             val overshoot = (rawP - 1f).coerceIn(0f, 0.08f)
             val (startSX, startSY) = when (style) {
-                ExpandAnimationStyle.MORPH -> config.morphStartScaleX to config.morphStartScaleY
-                ExpandAnimationStyle.RIPPLE_CASCADE -> 0.58f to 0.90f
-                ExpandAnimationStyle.ACCORDION -> 0.78f to 0.68f
-                ExpandAnimationStyle.FAN_OUT -> 0.62f to 0.88f
-                ExpandAnimationStyle.SOFT_POP -> 0.72f to 0.78f
+                ExpandAnimationStyle.SPATIAL_MORPH -> config.morphStartScaleX to config.morphStartScaleY
+                ExpandAnimationStyle.GLASS_UNFOLD -> 0.86f to 0.34f
+                ExpandAnimationStyle.ELASTIC_SHEET -> 0.46f to 0.92f
+                ExpandAnimationStyle.RADIAL_BLOOM -> 0.72f to 0.72f
+                ExpandAnimationStyle.MOMENTUM_RAIL -> 0.58f to 0.96f
             }
             cardContainer.scaleX = startSX + (1f - startSX) * cardT + overshoot * 0.20f
             cardContainer.scaleY = startSY + (1f - startSY) * cardT + overshoot * 0.12f
             cardContainer.translationX = 0f
-            cardContainer.translationY = if (style == ExpandAnimationStyle.SOFT_POP) {
-                dp(10) * (1f - cardT)
-            } else {
-                0f
+            cardContainer.translationY = when (style) {
+                ExpandAnimationStyle.ELASTIC_SHEET -> dp(8) * (1f - cardT)
+                ExpandAnimationStyle.RADIAL_BLOOM -> dp(4) * (1f - cardT)
+                else -> 0f
             }
         } else {
             cardContainer.alpha = 0f
@@ -787,62 +787,64 @@ class GlassVolumePanelView @JvmOverloads constructor(
             listOf(mediaPill, ringPill, notifPill, alarmPill)
         }
         orderedPills.forEachIndexed { i, pill ->
-            pill.pivotY = if (style == ExpandAnimationStyle.ACCORDION) 0f else pill.height * 0.5f
+            pill.pivotY = if (style == ExpandAnimationStyle.GLASS_UNFOLD) 0f else pill.height * 0.5f
             when (style) {
-                ExpandAnimationStyle.MORPH -> {
-                    val start = 0.10f + i * 0.03f
+                ExpandAnimationStyle.SPATIAL_MORPH -> {
+                    val start = 0.08f + i * 0.025f
                     val lp = smoothstep(start, (start + 0.32f).coerceAtMost(1f), p)
-                    pill.alpha = 0.68f + 0.32f * lp
-                    pill.translationX = dir * dp(6) * (1f - lp)
-                    pill.scaleX = 0.95f + 0.05f * lp
-                    pill.scaleY = 0.95f + 0.05f * lp
+                    pill.alpha = 0.58f + 0.42f * lp
+                    pill.translationX = dir * dp(8) * (1f - lp)
+                    pill.scaleX = 0.90f + 0.10f * lp
+                    pill.scaleY = 0.90f + 0.10f * lp
                 }
-                ExpandAnimationStyle.RIPPLE_CASCADE -> {
-                    val start = 0.06f + i * 0.10f
-                    val lp = smoothstep(start, (start + 0.48f).coerceAtMost(1f), p)
-                    pill.alpha = 0.42f + 0.58f * lp
-                    pill.translationX = dir * dp(14) * (1f - lp)
-                    pill.scaleX = 0.84f + 0.16f * lp
-                    pill.scaleY = 0.92f + 0.08f * lp
-                }
-                ExpandAnimationStyle.ACCORDION -> {
-                    val start = i * 0.07f
-                    val lp = smoothstep(start, (start + 0.62f).coerceAtMost(1f), p)
-                    pill.alpha = 0.55f + 0.45f * lp
+                ExpandAnimationStyle.GLASS_UNFOLD -> {
+                    val start = i * 0.055f
+                    val lp = smoothstep(start, (start + 0.58f).coerceAtMost(1f), p)
+                    pill.alpha = 0.48f + 0.52f * lp
                     pill.translationX = 0f
-                    pill.translationY = -dp(12) * (1f - lp)
-                    pill.scaleX = 0.96f + 0.04f * lp
-                    pill.scaleY = 0.28f + 0.72f * lp
+                    pill.translationY = -dp(18) * (1f - lp)
+                    pill.scaleX = 0.94f + 0.06f * lp
+                    pill.scaleY = 0.18f + 0.82f * lp
                 }
-                ExpandAnimationStyle.FAN_OUT -> {
-                    val lp = smoothstep(0.08f, 0.74f, p)
-                    val centerOffset = (i - 1.5f) * dp(62)
-                    pill.alpha = 0.35f + 0.65f * lp
-                    pill.translationX = -centerOffset * (1f - lp)
-                    pill.scaleX = 0.72f + 0.28f * lp
-                    pill.scaleY = 0.82f + 0.18f * lp
+                ExpandAnimationStyle.ELASTIC_SHEET -> {
+                    val start = i * 0.035f
+                    val lp = smoothstep(start, (start + 0.52f).coerceAtMost(1f), p)
+                    pill.alpha = 0.52f + 0.48f * lp
+                    pill.translationX = dir * dp(18) * (1f - lp)
+                    pill.translationY = dp(6) * (1f - lp)
+                    pill.scaleX = 0.78f + 0.22f * lp
+                    pill.scaleY = 0.88f + 0.12f * lp
                 }
-                ExpandAnimationStyle.SOFT_POP -> {
-                    val lp = smoothstep(0.04f, 0.66f, p)
-                    pill.alpha = 0.42f + 0.58f * lp
-                    pill.translationX = 0f
-                    pill.translationY = dp(12) * (1f - lp)
-                    pill.scaleX = 0.72f + 0.28f * lp
-                    pill.scaleY = 0.72f + 0.28f * lp
+                ExpandAnimationStyle.RADIAL_BLOOM -> {
+                    val lp = smoothstep(0.02f + i * 0.025f, 0.70f + i * 0.025f, p)
+                    val xOffset = (i - 1.5f) * dp(18)
+                    pill.alpha = 0.34f + 0.66f * lp
+                    pill.translationX = dir * xOffset * (1f - lp)
+                    pill.translationY = dp(20) * (1f - lp)
+                    pill.scaleX = 0.68f + 0.32f * lp
+                    pill.scaleY = 0.68f + 0.32f * lp
+                }
+                ExpandAnimationStyle.MOMENTUM_RAIL -> {
+                    val lp = smoothstep(0.04f + i * 0.09f, 0.68f + i * 0.08f, p)
+                    pill.alpha = 0.45f + 0.55f * lp
+                    pill.translationX = dir * dp(26) * (1f - lp)
+                    pill.translationY = 0f
+                    pill.scaleX = 0.82f + 0.18f * lp
+                    pill.scaleY = 0.94f + 0.06f * lp
                 }
             }
         }
 
         val ctrlP = when (style) {
-            ExpandAnimationStyle.MORPH -> smoothstep(0.12f, 0.56f, p)
-            ExpandAnimationStyle.RIPPLE_CASCADE -> smoothstep(0.32f, 0.82f, p)
-            ExpandAnimationStyle.ACCORDION -> smoothstep(0.42f, 0.88f, p)
-            ExpandAnimationStyle.FAN_OUT -> smoothstep(0.18f, 0.76f, p)
-            ExpandAnimationStyle.SOFT_POP -> smoothstep(0.10f, 0.64f, p)
+            ExpandAnimationStyle.SPATIAL_MORPH -> smoothstep(0.12f, 0.56f, p)
+            ExpandAnimationStyle.GLASS_UNFOLD -> smoothstep(0.38f, 0.86f, p)
+            ExpandAnimationStyle.ELASTIC_SHEET -> smoothstep(0.28f, 0.78f, p)
+            ExpandAnimationStyle.RADIAL_BLOOM -> smoothstep(0.16f, 0.72f, p)
+            ExpandAnimationStyle.MOMENTUM_RAIL -> smoothstep(0.36f, 0.82f, p)
         }
         bottomControlsRow.alpha = 0.68f + 0.32f * ctrlP
-        bottomControlsRow.translationY = dp(if (style == ExpandAnimationStyle.ACCORDION) 10 else 4) * (1f - ctrlP)
-        val controlsStartScale = if (style == ExpandAnimationStyle.SOFT_POP) 0.78f else 0.96f
+        bottomControlsRow.translationY = dp(if (style == ExpandAnimationStyle.GLASS_UNFOLD) 10 else 4) * (1f - ctrlP)
+        val controlsStartScale = if (style == ExpandAnimationStyle.RADIAL_BLOOM) 0.82f else 0.96f
         bottomControlsRow.scaleX = controlsStartScale + (1f - controlsStartScale) * ctrlP
         bottomControlsRow.scaleY = controlsStartScale + (1f - controlsStartScale) * ctrlP
     }
@@ -860,9 +862,7 @@ class GlassVolumePanelView @JvmOverloads constructor(
     private fun onMorphSettled() {
         setMorphLayers(false)
         val hiddenVis = if (useStableOverlayBounds) View.INVISIBLE else View.GONE
-        if (isExpanded && (config.expandAnimationStyle == ExpandAnimationStyle.MORPH ||
-                config.expandAnimationStyle == ExpandAnimationStyle.RIPPLE_CASCADE)
-        ) {
+        if (isExpanded) {
             morphProgress = 1f
             compactColumn.visibility = hiddenVis
             resetCompactTransforms()
@@ -875,9 +875,7 @@ class GlassVolumePanelView @JvmOverloads constructor(
             cardContainer.translationY = 0f
             cardContainer.morphFraction = 1f
             resetChildTransforms()
-        } else if (config.expandAnimationStyle == ExpandAnimationStyle.MORPH ||
-            config.expandAnimationStyle == ExpandAnimationStyle.RIPPLE_CASCADE
-        ) {
+        } else {
             morphProgress = 0f
             cardContainer.visibility = hiddenVis
             cardContainer.alpha = if (useStableOverlayBounds) 0f else 1f
@@ -929,7 +927,8 @@ class GlassVolumePanelView @JvmOverloads constructor(
                         dampingRatio = baseD
                     } else {
                         stiffness = (baseK * 1.1875f).coerceAtMost(950f)
-                        dampingRatio = (baseD + 0.06f).coerceAtMost(1.0f)
+                        // Modern close behavior: critically damped, quick and clean, with no reversal.
+                        dampingRatio = 1.0f
                     }
                 }
                 morphSpring.animateToFinalPosition(if (isExpanded) 1f else 0f)

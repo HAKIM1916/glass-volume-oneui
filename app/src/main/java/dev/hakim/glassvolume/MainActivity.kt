@@ -679,11 +679,11 @@ class MainActivity : Activity() {
     }
 
     private fun expandAnimationStyleLabel(style: ExpandAnimationStyle): String = when (style) {
-        ExpandAnimationStyle.MORPH -> getString(R.string.expand_style_morph)
-        ExpandAnimationStyle.RIPPLE_CASCADE -> getString(R.string.expand_style_ripple_cascade)
-        ExpandAnimationStyle.ACCORDION -> getString(R.string.expand_style_accordion)
-        ExpandAnimationStyle.FAN_OUT -> getString(R.string.expand_style_fan_out)
-        ExpandAnimationStyle.SOFT_POP -> getString(R.string.expand_style_soft_pop)
+        ExpandAnimationStyle.SPATIAL_MORPH -> getString(R.string.expand_style_spatial_morph)
+        ExpandAnimationStyle.GLASS_UNFOLD -> getString(R.string.expand_style_glass_unfold)
+        ExpandAnimationStyle.ELASTIC_SHEET -> getString(R.string.expand_style_elastic_sheet)
+        ExpandAnimationStyle.RADIAL_BLOOM -> getString(R.string.expand_style_radial_bloom)
+        ExpandAnimationStyle.MOMENTUM_RAIL -> getString(R.string.expand_style_momentum_rail)
     }
 
     private fun buildGlassCard(): View {

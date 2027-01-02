@@ -24,15 +24,22 @@ enum class PanelSide {
 }
 
 enum class ExpandAnimationStyle {
-    MORPH,
-    RIPPLE_CASCADE,
-    ACCORDION,
-    FAN_OUT,
-    SOFT_POP;
+    SPATIAL_MORPH,
+    GLASS_UNFOLD,
+    ELASTIC_SHEET,
+    RADIAL_BLOOM,
+    MOMENTUM_RAIL;
 
     companion object {
         fun fromName(name: String?): ExpandAnimationStyle =
-            entries.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: MORPH
+            when (name?.uppercase()) {
+                "MORPH", "SPATIAL_MORPH" -> SPATIAL_MORPH
+                "RIPPLE_CASCADE", "GLASS_UNFOLD" -> GLASS_UNFOLD
+                "ACCORDION", "ELASTIC_SHEET" -> ELASTIC_SHEET
+                "FAN_OUT", "RADIAL_BLOOM" -> RADIAL_BLOOM
+                "SOFT_POP", "MOMENTUM_RAIL" -> MOMENTUM_RAIL
+                else -> SPATIAL_MORPH
+            }
     }
 }
 
@@ -54,7 +61,7 @@ data class VolumeConfig(
     val morphDamping: Float = 0.82f,
     val morphStartScaleX: Float = 0.64f,
     val morphStartScaleY: Float = 0.94f,
-    val expandAnimationStyle: ExpandAnimationStyle = ExpandAnimationStyle.MORPH,
+    val expandAnimationStyle: ExpandAnimationStyle = ExpandAnimationStyle.SPATIAL_MORPH,
     val blurRadiusPx: Int = 56,
     val opacityPercent: Int = 78,
     val side: PanelSide = PanelSide.RIGHT,

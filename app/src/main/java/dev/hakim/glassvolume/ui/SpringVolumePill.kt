@@ -87,6 +87,9 @@ class SpringVolumePill @JvmOverloads constructor(
         }
 
     var elasticStretchEnabled: Boolean = true
+    var elasticStrength: Float = 1.0f
+    var liquidWaveEnabled: Boolean = true
+    var sparklesEnabled: Boolean = true
     var specularShimmerEnabled: Boolean = true
     var hapticsEnabled: Boolean = true
     var glassOpacityPercent: Int = 78
@@ -320,13 +323,14 @@ class SpringVolumePill @JvmOverloads constructor(
     }
 
     private fun exciteWave(amount: Float) {
+        if (!liquidWaveEnabled) return
         waveEnergy = (waveEnergy + amount).coerceAtMost(1.35f)
         mistAlpha = (mistAlpha + amount * 0.85f).coerceAtMost(1f)
         scheduleFrame()
     }
 
     private fun spawnSparkles(count: Int) {
-        if (height <= 0 || width <= 0) return
+        if (!sparklesEnabled || height <= 0 || width <= 0) return
         val topInset = dp(2f)
         val bottomInset = dp(2f)
         val fillTop = (height - bottomInset) - ((height - topInset - bottomInset) * visualProgress.coerceIn(0f, 1f))
@@ -392,10 +396,10 @@ class SpringVolumePill @JvmOverloads constructor(
             translationY = 0f
             return
         }
-        val mag = abs(stretchY)
+        val mag = abs(stretchY) * elasticStrength.coerceIn(0.2f, 2.0f)
         scaleY = 1f + mag * 0.055f
         scaleX = 1f - mag * 0.028f
-        translationY = -stretchY * dp(6f)
+        translationY = -stretchY * elasticStrength.coerceIn(0.2f, 2.0f) * dp(6f)
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -511,7 +515,7 @@ class SpringVolumePill @JvmOverloads constructor(
         val fillTop = trackRect.bottom - (trackRect.height() * p)
         // Smooth, restrained wave amplitude so it never creates jagged creases or black gaps
         val nearEdgeFade = (min(p, 1f - p) / 0.10f).coerceIn(0f, 1f)
-        val waveAmp = if (p > 0.01f && p < 0.99f) {
+        val waveAmp = if (liquidWaveEnabled && p > 0.01f && p < 0.99f) {
             (dp(0.8f) + waveEnergy * dp(2.4f)) * nearEdgeFade
         } else 0f
 
@@ -566,12 +570,14 @@ class SpringVolumePill @JvmOverloads constructor(
         }
 
         // 4. Rising glowing sparkle particles inside the capsule
-        for (pt in particles) {
-            val fade = 1f - (pt.life / pt.maxLife)
-            val a = (pt.alpha * fade * 255f).toInt().coerceIn(0, 255)
-            particlePaint.color = Color.argb(a, 255, 255, 255)
-            val px = trackRect.left + pt.xNorm * trackRect.width()
-            canvas.drawCircle(px, pt.yPx, pt.radiusPx, particlePaint)
+        if (sparklesEnabled) {
+            for (pt in particles) {
+                val fade = 1f - (pt.life / pt.maxLife)
+                val a = (pt.alpha * fade * 255f).toInt().coerceIn(0, 255)
+                particlePaint.color = Color.argb(a, 255, 255, 255)
+                val px = trackRect.left + pt.xNorm * trackRect.width()
+                canvas.drawCircle(px, pt.yPx, pt.radiusPx, particlePaint)
+            }
         }
 
         // 5. Touch-tracking specular highlight

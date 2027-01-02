@@ -118,6 +118,11 @@ class MainActivity : Activity() {
         root.addView(buildAnimationCard())
         root.addView(spacer(20))
 
+        // Expand / Collapse (Shape 1 -> Shape 2)
+        root.addView(sectionHeader(getString(R.string.section_morph), Color.rgb(244, 114, 182)))
+        root.addView(buildMorphCard())
+        root.addView(spacer(20))
+
         // Glass Appearance
         root.addView(sectionHeader(getString(R.string.section_glass), Color.rgb(79, 227, 193)))
         root.addView(buildGlassCard())
@@ -423,6 +428,10 @@ class MainActivity : Activity() {
         return makeGlassCard().apply {
             lateinit var stiffnessControl: SliderHandle
             lateinit var dampingControl: SliderHandle
+            lateinit var speedControl: SliderHandle
+            lateinit var staggerControl: SliderHandle
+            lateinit var slideControl: SliderHandle
+            lateinit var elasticStrengthControl: SliderHandle
 
             val presetGroup = buildSegmentedControl(
                 items = listOf(
@@ -463,6 +472,36 @@ class MainActivity : Activity() {
                 updateConfig { it.copy(dampingRatio = v) }
             }
             addDivider(this)
+            speedControl = addSliderRow(
+                this,
+                getString(R.string.label_enter_exit_speed),
+                subtitle = if (isAr) "سرعة حركة الدخول والاختفاء" else "Speed multiplier for appear & dismiss",
+                from = 0.5f, to = 2.0f, initial = config.enterExitSpeed,
+                formatter = { String.format(Locale.US, "%.1f×", it) }
+            ) { v ->
+                updateConfig { it.copy(enterExitSpeed = v) }
+            }
+            addDivider(this)
+            staggerControl = addSliderRow(
+                this,
+                getString(R.string.label_stagger_delay),
+                subtitle = if (isAr) "الفارق الزمني بين نزول العناصر (0 = دفعة واحدة)" else "Delay between items cascading in/out",
+                from = 0f, to = 80f, initial = config.staggerDelayMs.toFloat(),
+                formatter = { "${it.toInt()} ms" }
+            ) { v ->
+                updateConfig { it.copy(staggerDelayMs = v.toInt()) }
+            }
+            addDivider(this)
+            slideControl = addSliderRow(
+                this,
+                getString(R.string.label_edge_slide),
+                subtitle = if (isAr) "المسافة التي تنزلق منها اللوحة من الحافة" else "Travel distance from the screen edge",
+                from = 0f, to = 80f, initial = config.edgeSlideDp.toFloat(),
+                formatter = { "${it.toInt()} dp" }
+            ) { v ->
+                updateConfig { it.copy(edgeSlideDp = v.toInt()) }
+            }
+            addDivider(this)
             addSwitchRow(
                 this,
                 getString(R.string.label_elastic),
@@ -470,6 +509,34 @@ class MainActivity : Activity() {
                 initial = config.elasticStretch
             ) { on ->
                 updateConfig { it.copy(elasticStretch = on) }
+            }
+            addDivider(this)
+            elasticStrengthControl = addSliderRow(
+                this,
+                getString(R.string.label_elastic_strength),
+                subtitle = if (isAr) "شدة التمدد المطاطي عند السحب للحافة" else "Strength of overscroll stretch",
+                from = 0.2f, to = 2.0f, initial = config.elasticStrength,
+                formatter = { String.format(Locale.US, "%.1f×", it) }
+            ) { v ->
+                updateConfig { it.copy(elasticStrength = v) }
+            }
+            addDivider(this)
+            addSwitchRow(
+                this,
+                getString(R.string.label_liquid_wave),
+                subtitle = if (isAr) "تموّج السائل والهالة المضيئة عند التغيير" else "Undulating Bezier wave & mist glow",
+                initial = config.liquidWaveEnabled
+            ) { on ->
+                updateConfig { it.copy(liquidWaveEnabled = on) }
+            }
+            addDivider(this)
+            addSwitchRow(
+                this,
+                getString(R.string.label_sparkles),
+                subtitle = if (isAr) "جزيئات مضيئة صغيرة تصعد أثناء السحب" else "Micro-sparkle particles while adjusting",
+                initial = config.sparklesEnabled
+            ) { on ->
+                updateConfig { it.copy(sparklesEnabled = on) }
             }
             addDivider(this)
             addSwitchRow(
@@ -489,6 +556,90 @@ class MainActivity : Activity() {
             ) { on ->
                 updateConfig { it.copy(hapticsEnabled = on) }
             }
+            addDivider(this)
+            addView(
+                styledButton(getString(R.string.btn_reset_anim), style = BtnStyle.GLASS) {
+                    val def = VolumeConfig()
+                    updateConfig {
+                        it.copy(
+                            preset = def.preset,
+                            stiffness = def.stiffness,
+                            dampingRatio = def.dampingRatio,
+                            elasticStretch = def.elasticStretch,
+                            elasticStrength = def.elasticStrength,
+                            specularShimmer = def.specularShimmer,
+                            hapticsEnabled = def.hapticsEnabled,
+                            enterExitSpeed = def.enterExitSpeed,
+                            staggerDelayMs = def.staggerDelayMs,
+                            edgeSlideDp = def.edgeSlideDp,
+                            liquidWaveEnabled = def.liquidWaveEnabled,
+                            sparklesEnabled = def.sparklesEnabled,
+                            morphStiffness = def.morphStiffness,
+                            morphDamping = def.morphDamping,
+                            morphStartScaleX = def.morphStartScaleX,
+                            morphStartScaleY = def.morphStartScaleY
+                        )
+                    }
+                    toast(getString(R.string.toast_anim_reset))
+                    recreate()
+                },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(4)
+                }
+            )
+        }
+    }
+
+    private fun buildMorphCard(): View {
+        return makeGlassCard().apply {
+            addSliderRow(
+                this,
+                getString(R.string.label_morph_stiffness),
+                subtitle = if (isAr) "سرعة انتقال اللوحة من الشكل المصغّر إلى الموسّع" else "Spring speed from compact (1) to expanded (2)",
+                from = 180f, to = 800f, initial = config.morphStiffness,
+                formatter = { it.toInt().toString() }
+            ) { v ->
+                updateConfig { it.copy(morphStiffness = v) }
+            }
+            addDivider(this)
+            addSliderRow(
+                this,
+                getString(R.string.label_morph_damping),
+                subtitle = if (isAr) "قيمة أقل = ارتداد أكثر عند الفتح والإغلاق" else "Lower value = more bounce on expand/collapse",
+                from = 0.45f, to = 1.0f, initial = config.morphDamping,
+                formatter = { String.format(Locale.US, "%.2f", it) }
+            ) { v ->
+                updateConfig { it.copy(morphDamping = v) }
+            }
+            addDivider(this)
+            addSliderRow(
+                this,
+                getString(R.string.label_morph_scale_x),
+                subtitle = if (isAr) "نسبة العرض التي يبدأ منها توسّع البطاقة" else "Starting card width when expanding",
+                from = 0.45f, to = 0.95f, initial = config.morphStartScaleX,
+                formatter = { "${(it * 100).toInt()}%" }
+            ) { v ->
+                updateConfig { it.copy(morphStartScaleX = v) }
+            }
+            addDivider(this)
+            addSliderRow(
+                this,
+                getString(R.string.label_morph_scale_y),
+                subtitle = if (isAr) "نسبة الارتفاع التي يبدأ منها توسّع البطاقة" else "Starting card height when expanding",
+                from = 0.70f, to = 1.0f, initial = config.morphStartScaleY,
+                formatter = { "${(it * 100).toInt()}%" }
+            ) { v ->
+                updateConfig { it.copy(morphStartScaleY = v) }
+            }
+            addView(
+                styledButton(getString(R.string.btn_expand_preview), style = BtnStyle.PRIMARY) {
+                    previewPanel.visibility = View.VISIBLE
+                    previewPanel.toggleExpanded()
+                },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(8)
+                }
+            )
         }
     }
 

@@ -11,8 +11,8 @@ android {
         applicationId = "dev.hakim.glassvolume"
         minSdk = 33
         targetSdk = 35
-        versionCode = 136
-        versionName = "1.3.5"
+        versionCode = 140
+        versionName = "1.4.0"
     }
 
     signingConfigs {

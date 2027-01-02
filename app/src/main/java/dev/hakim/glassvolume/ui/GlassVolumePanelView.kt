@@ -411,6 +411,9 @@ class GlassVolumePanelView @JvmOverloads constructor(
             pill.springStiffness = c.stiffness
             pill.springDamping = c.dampingRatio
             pill.elasticStretchEnabled = c.elasticStretch
+            pill.elasticStrength = c.elasticStrength
+            pill.liquidWaveEnabled = c.liquidWaveEnabled
+            pill.sparklesEnabled = c.sparklesEnabled
             pill.specularShimmerEnabled = c.specularShimmer
             pill.hapticsEnabled = c.hapticsEnabled
             pill.glassOpacityPercent = c.opacityPercent
@@ -748,8 +751,10 @@ class GlassVolumePanelView @JvmOverloads constructor(
             cardContainer.alpha = cardAlpha
             // Keep peak overshoot tiny (<= 1.6%) so it fits comfortably inside the 6dp window margin
             val overshoot = (rawP - 1f).coerceIn(0f, 0.08f)
-            cardContainer.scaleX = 0.64f + 0.36f * cardT + overshoot * 0.20f
-            cardContainer.scaleY = 0.94f + 0.06f * cardT + overshoot * 0.12f
+            val startSX = config.morphStartScaleX.coerceIn(0.45f, 0.95f)
+            val startSY = config.morphStartScaleY.coerceIn(0.70f, 1.0f)
+            cardContainer.scaleX = startSX + (1f - startSX) * cardT + overshoot * 0.20f
+            cardContainer.scaleY = startSY + (1f - startSY) * cardT + overshoot * 0.12f
             cardContainer.translationX = 0f
         } else {
             cardContainer.alpha = 0f
@@ -848,14 +853,16 @@ class GlassVolumePanelView @JvmOverloads constructor(
                     applyMorphFrame(morphProgress)
                 }
 
-                // Tune spring feel: supple liquid bloom on expand, crisp cushioned tuck on collapse
+                // Tune spring feel using user expand/collapse (Shape 1 -> Shape 2) settings
+                val baseK = config.morphStiffness.coerceIn(180f, 800f)
+                val baseD = config.morphDamping.coerceIn(0.45f, 1.0f)
                 morphSpring.spring?.apply {
                     if (isExpanded) {
-                        stiffness = 320f
-                        dampingRatio = 0.82f
+                        stiffness = baseK
+                        dampingRatio = baseD
                     } else {
-                        stiffness = 380f
-                        dampingRatio = 0.88f
+                        stiffness = (baseK * 1.1875f).coerceAtMost(950f)
+                        dampingRatio = (baseD + 0.06f).coerceAtMost(1.0f)
                     }
                 }
                 morphSpring.animateToFinalPosition(if (isExpanded) 1f else 0f)
@@ -998,11 +1005,16 @@ class GlassVolumePanelView @JvmOverloads constructor(
             compactColumn.scaleX = 1f
             compactColumn.scaleY = 1f
 
+            val speed = config.enterExitSpeed.coerceIn(0.5f, 2.0f)
+            val slideDist = dp(config.edgeSlideDp.coerceIn(0, 80))
+            val enterStagger = config.staggerDelayMs.coerceIn(0, 80).toLong()
+            val enterDuration = (280f / speed).toLong().coerceIn(120L, 620L)
+
             val items = compactCascadeItems()
             items.forEachIndexed { i, item ->
                 item.animate().cancel()
                 item.alpha = 0f
-                item.translationX = direction * dp(44)
+                item.translationX = direction * slideDist
                 item.scaleX = 0.90f
                 item.scaleY = 0.94f
                 item.animate()
@@ -1010,8 +1022,8 @@ class GlassVolumePanelView @JvmOverloads constructor(
                     .translationX(0f)
                     .scaleX(1f)
                     .scaleY(1f)
-                    .setStartDelay(i * 38L)
-                    .setDuration(280L)
+                    .setStartDelay(i * enterStagger)
+                    .setDuration(enterDuration)
                     .setInterpolator(morphExpandInterpolator)
                     .start()
             }
@@ -1021,6 +1033,7 @@ class GlassVolumePanelView @JvmOverloads constructor(
                 }
             }
         } else {
+            val speed = config.enterExitSpeed.coerceIn(0.5f, 2.0f)
             alpha = 0f
             translationX = 0f
             scaleX = 0.88f
@@ -1028,7 +1041,7 @@ class GlassVolumePanelView @JvmOverloads constructor(
 
             animate()
                 .alpha(1f)
-                .setDuration(175L)
+                .setDuration((175f / speed).toLong().coerceIn(90L, 420L))
                 .setInterpolator(itemEntranceInterpolator)
                 .start()
             slideSpring.animateToFinalPosition(0f)
@@ -1057,6 +1070,12 @@ class GlassVolumePanelView @JvmOverloads constructor(
         scaleYSpring.cancel()
         updateEdgePivot()
 
+        val speed = config.enterExitSpeed.coerceIn(0.5f, 2.0f)
+        val slideDist = dp(config.edgeSlideDp.coerceIn(0, 80))
+        val exitStagger = (config.staggerDelayMs.coerceIn(0, 80) * 0.9f).toLong()
+        val exitDuration = (200f / speed).toLong().coerceIn(90L, 460L)
+        val fallbackMs = (exitDuration + exitStagger * 4L + 180L).coerceAtLeast(420L)
+
         var finished = false
         val finishOnce = {
             if (!finished) {
@@ -1069,7 +1088,7 @@ class GlassVolumePanelView @JvmOverloads constructor(
         // Hard safety net: guarantee dismissal completes even if ViewPropertyAnimator drops withEndAction
         val fallback = Runnable { finishOnce() }
         dismissFallbackRunnable = fallback
-        handler.postDelayed(fallback, 420L)
+        handler.postDelayed(fallback, fallbackMs)
 
         val direction = if (config.side == PanelSide.RIGHT) 1f else -1f
 
@@ -1079,11 +1098,11 @@ class GlassVolumePanelView @JvmOverloads constructor(
                 item.animate().cancel()
                 val anim = item.animate()
                     .alpha(0f)
-                    .translationX(direction * dp(44))
+                    .translationX(direction * slideDist)
                     .scaleX(0.90f)
                     .scaleY(0.94f)
-                    .setStartDelay(i * 34L)
-                    .setDuration(200L)
+                    .setStartDelay(i * exitStagger)
+                    .setDuration(exitDuration)
                     .setInterpolator(dismissInterpolator)
                 if (i == items.lastIndex) {
                     anim.withEndAction { finishOnce() }
@@ -1098,7 +1117,7 @@ class GlassVolumePanelView @JvmOverloads constructor(
                 .translationX(0f)
                 .scaleX(0.86f)
                 .scaleY(0.92f)
-                .setDuration(210L)
+                .setDuration((210f / speed).toLong().coerceIn(100L, 480L))
                 .setInterpolator(dismissInterpolator)
                 .withEndAction { finishOnce() }
                 .start()
